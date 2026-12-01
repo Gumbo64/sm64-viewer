@@ -66,16 +66,42 @@ npm run dev      # http://localhost:5173/sm64-viewer/
 npm run build    # dist/, deployed to GitHub Pages by .github/workflows
 ```
 
-The game comes from the npm package `sm64-binds-frontend`. To use a local
-checkout of it instead (and so its game build), set `SM64_BINDS_FRONTEND` to
-its path, e.g. `SM64_BINDS_FRONTEND=../../sm64-binds/javascript npm run dev`.
+The game comes from `sm64-binds-frontend` (on this branch the local checkout
+`../../sm64-binds-jp/javascript`, through package.json's `file:` dependency,
+which needs `npm install` run in that checkout too). To use
+another checkout (and so its game build), set `SM64_BINDS_FRONTEND` to its
+path, e.g. `SM64_BINDS_FRONTEND=../../sm64-binds/javascript npm run dev`.
+
+### ROMs and game versions
+
+The viewer keeps each ROM it's given in its own IndexedDB database
+(`sm64-viewer-roms`, keyed `us` / `jp`; `src/lib/roms.js`), after checking
+it with the package's `detectRomVersion`. The package itself holds one
+current ROM and the game build made from it, so before a replay starts
+`activateVersion` makes the replay's version the current one (`storeROM`
+when it changes, `updateWASMs` otherwise). A ROM stored by an older viewer
+(the package's own entry) is adopted on first load. Which version a replay
+opens on is decided in `src/lib/version.js` (`?version=`, else the `.m64`
+header's country code at `0xE8` or ROM CRC at `0xE4`, else US for the site's
+own runs, else the version used last). Switching version reloads the page
+like a rewind, with the version in the pending store. The tree and cell
+views' collision geometry reads the US ROM (its offsets are the US ROM's).
+
+`npm run test:lib` runs the version-choice unit tests, and
+`npm run test:versions` checks the whole thing in Chromium (Playwright,
+under `xvfb-run`): the gate rejects other files, both ROMs are stored, a
+TAS opens on US, the switch reloads it on JP at the same frame where
+Mario's position differs, and `&version=` links open on that version. It
+needs both ROMs (`SM64_ROM`, default `sm64-binds/baserom.us.z64`;
+`SM64_ROM_JP`, default `baserom.jp.z64` beside the checkouts) and
+`sm64-binds/tas`; `SHOTS=<dir>` saves a screenshot of each version.
 
 ### TAS tests
 
 `npm run test:tas` plays the four TASVideos runs from `sm64-binds/tas` to the
 end in the viewer (Chromium, driven by Playwright) and checks they end where
 the headless build ends them: stars, course, area and Mario's position. It
-uses the local `sm64-binds/javascript` and a ROM at
+uses the local `sm64-binds-jp/javascript` and a ROM at
 `sm64-binds/baserom.us.z64` (`SM64_ROM`, `SM64_TAS_DIR` and
 `SM64_BINDS_FRONTEND` override them; `TAS=2016M` picks runs). The game needs
 WebGL, which headless Chromium lacks, so it runs under `xvfb-run`. It takes

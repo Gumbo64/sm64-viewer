@@ -15,12 +15,19 @@ can also open your own replay files.
 ## You need a ROM
 
 The viewer runs the game itself, so the first time you open it, it asks for a
-**US Super Mario 64 ROM** (`.z64`). The ROM stays in your browser: it's
-stored locally (IndexedDB) so you're only asked once, and it's never
-uploaded. The site doesn't provide one. The right file has SHA-1
-`9bef1128717f958171a4afac3ed78ee2bb4e86ce`.
+**Super Mario 64 ROM** (`.z64`): the **US** version or the **Japanese**
+(1.0) one. It works out which one you gave it and keeps it in your browser:
+it's stored locally (IndexedDB) so you're only asked once, and it's never
+uploaded. The site doesn't provide one. You can keep both: the start page
+shows which you have (**ROMs: US ✓ + JP**) and adds the other. The accepted
+files have these SHA-1s:
 
-<img src="docs/rom-picker.png" alt="The ROM prompt: drop a Super Mario 64 (US) .z64 file, kept in this browser so you only do this once" width="480">
+| Version | SHA-1 |
+|---|---|
+| US | `9bef1128717f958171a4afac3ed78ee2bb4e86ce` |
+| Japan 1.0 | `8a20a5c83d6ceb0f0506cfc9fa20d8f438cafe51` |
+
+<img src="docs/rom-picker.png" alt="The ROM prompt: drop a Super Mario 64 .z64 file (US or Japanese), kept in this browser so you only do this once" width="480">
 
 ## Watching a replay
 
@@ -32,8 +39,21 @@ uploaded. The site doesn't provide one. The right file has SHA-1
   Both kinds of input file work: the raw files sm64-AI-binds writes (4 bytes
   per frame) and Mupen64 `.m64` movies, such as TASVideos submissions.
 - **Share a moment** with a link like
-  `https://gumbo64.github.io/sm64-viewer/?m64=<link to the file>&start=<frame>`,
-  which opens the replay at that frame.
+  `https://gumbo64.github.io/sm64-viewer/?m64=<link to the file>&start=<frame>&version=jp`,
+  which opens the replay at that frame, on that version of the game (`us` or
+  `jp`).
+- **US or Japanese**: a replay plays on the version it was made for. The
+  runs on the start page (and the search trees, cells and routes) are US
+  runs; a Mupen64 `.m64` names its ROM in its header, so a Japanese TAS opens
+  on JP; a raw input file opens on the version you used last. The **US | JP**
+  switch in the player's top bar shows the version the game is running and
+  plays the same replay on the other one, from the same frame (the page
+  reloads and fast-forwards there). A version whose ROM you haven't added is
+  dimmed (`JP+`); picking it asks for the ROM. The two versions differ (text,
+  timings, some physics), so a run made on one usually goes its own way on
+  the other.
+
+![The same TAS at the same frame on the Japanese game, with the US | JP switch in the top bar: on JP it is still in the castle grounds, where on US it has reached Bowser](docs/version-switch.png)
 
 While it plays:
 
