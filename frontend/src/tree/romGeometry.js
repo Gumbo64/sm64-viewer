@@ -14,7 +14,9 @@ const blocks = new Map();
 
 async function rom() {
   romPromise ??= getRom('us').then((r) => (r ? new Uint8Array(r instanceof ArrayBuffer ? r : r.buffer ?? r) : null));
-  return romPromise;
+  const data = await romPromise;
+  if (!data) romPromise = null; // not cached: the US ROM may be added later
+  return data;
 }
 
 const EMPTY = { v: [], t: [], s: [], types: [], water: [] };

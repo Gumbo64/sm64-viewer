@@ -84,17 +84,31 @@ when it changes, `updateWASMs` otherwise). A ROM stored by an older viewer
 opens on is decided in `src/lib/version.js` (`?version=`, else the `.m64`
 header's country code at `0xE8` or ROM CRC at `0xE4`, else US for the site's
 own runs, else the version used last). Switching version reloads the page
-like a rewind, with the version in the pending store. The tree and cell
-views' collision geometry reads the US ROM (its offsets are the US ROM's).
+like a rewind, with the version in the pending store. When the link's
+`?version=` or the `.m64` header names a version whose ROM isn't stored, the
+replay plays on the stored one with a notice ("Made for JP, playing on US",
+and a link to add that ROM), and the link keeps the version it named. The
+tree and cell views' collision geometry reads the US ROM (its offsets are
+the US ROM's).
+
+Tabs share one current ROM: the package keeps a single one, and starting the
+game reads its version and its build separately. So a tab that switches
+version while another tab's game is starting can make that game come up on
+the wrong version. The viewer checks the started game's `get_version()`
+against the version it activated and, if they differ, activates its version
+again and reloads at the same frame (once per tab session; after that it
+shows an error asking for a reload). Games already running are unaffected.
 
 `npm run test:lib` runs the version-choice unit tests, and
 `npm run test:versions` checks the whole thing in Chromium (Playwright,
-under `xvfb-run`): the gate rejects other files, both ROMs are stored, a
-TAS opens on US, the switch reloads it on JP at the same frame where
-Mario's position differs, and `&version=` links open on that version. It
+under `xvfb-run`): the gate rejects other files; with only the US ROM, a
+JP movie plays on US with the notice, keeps `version=jp` in its link and
+adds the JP ROM from the notice; a TAS opens on US; the switch reloads it on
+JP at the same frame, where Mario's position differs; and `&version=` links
+open on that version. It
 needs both ROMs (`SM64_ROM`, default `sm64-binds/baserom.us.z64`;
 `SM64_ROM_JP`, default `baserom.jp.z64` beside the checkouts) and
-`sm64-binds/tas`; `SHOTS=<dir>` saves a screenshot of each version.
+`sm64-binds/tas`; `SHOTS=<dir>` saves screenshots (fallback, US, JP).
 
 ### TAS tests
 

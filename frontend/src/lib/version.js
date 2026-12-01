@@ -2,7 +2,10 @@
 //
 // - A Mupen64 .m64 header names the ROM it was recorded on: its country code
 //   (0xE8, the ROM header's country byte: 'E' 0x45 for the US, 'J' 0x4A for
-//   Japan) and, failing that, the ROM's CRC1 (0xE4).
+//   Japan) and, failing that, the ROM's CRC1 (0xE4). The CRC1 comes in both
+//   byte orders: TASVideos movies (Mupen) have the ROM header's bytes as they
+//   are (US 63 5A 2B FF), sm64-AI-binds' writer has 0x635A2BFF little-endian
+//   (FF 2B 5A 63).
 // - Runs this site serves (the listed replays, trees, cells and routes) were
 //   made on the US ROM.
 // - Anything else (a raw 4-byte-per-frame file, or an .m64 without a ROM in
@@ -10,7 +13,7 @@
 // The user can always pick the other version in the player.
 
 const COUNTRY = { 0x45: 'us', 0x4a: 'jp' };
-const CRC1 = { '635a2bff': 'us', '4eaa3d0e': 'jp' };
+const CRC1 = { '635a2bff': 'us', ff2b5a63: 'us', '4eaa3d0e': 'jp', '0e3daa4e': 'jp' };
 const M64_MAGIC = [0x4d, 0x36, 0x34, 0x1a];
 
 export const isVersion = (v) => v === 'us' || v === 'jp';
@@ -36,15 +39,16 @@ export function isSiteUrl(source, here) {
 }
 
 /**
- * The version to play a replay on. `asked`: an explicit choice (the URL's
- * ?version=, or a version swap); `stored`: the versions with a ROM; `last`:
- * the version used last. Falls back to a stored version when the preferred
- * one has no ROM.
+ * The version to play a replay on: `{ version, wanted }`. `asked`: an
+ * explicit choice (the URL's ?version=, or a version swap); `stored`: the
+ * versions with a ROM; `last`: the version used last. `wanted` is the version
+ * the link or the file itself names (asked, else the .m64 header), or null;
+ * when its ROM is missing, `version` falls back to a stored one and the
+ * player says so.
  */
 export function chooseVersion({ asked, buffer, source, here, stored, last }) {
-  const preferred = isVersion(asked)
-    ? asked
-    : (m64Version(buffer) ?? (isSiteUrl(source, here) ? 'us' : isVersion(last) ? last : 'us'));
-  if (stored.includes(preferred)) return preferred;
-  return stored.includes('us') ? 'us' : (stored[0] ?? preferred);
+  const wanted = isVersion(asked) ? asked : m64Version(buffer);
+  const preferred = wanted ?? (isSiteUrl(source, here) ? 'us' : isVersion(last) ? last : 'us');
+  const version = stored.includes(preferred) ? preferred : stored.includes('us') ? 'us' : (stored[0] ?? preferred);
+  return { version, wanted };
 }

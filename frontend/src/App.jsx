@@ -9,7 +9,7 @@ import OssView from './oss/OssView';
 import RoutesView from './routes/RoutesView';
 import { savePending, takePending } from './lib/pending';
 import { regionsFor } from './lib/regions';
-import { VERSION_NAME, activateVersion, lastVersion } from './lib/roms';
+import { VERSION_LABEL, VERSION_NAME, activateVersion, lastVersion } from './lib/roms';
 import { chooseVersion } from './lib/version';
 
 async function makeReplay(name, buffer, source) {
@@ -64,10 +64,16 @@ function Main() {
   // is switched to it before the viewer mounts (see lib/roms.js).
   const { stored } = useRoms();
   const [version, setVersion] = useState(null);
+  // The version the link or the file names (null: none), when it may differ
+  // from `version` because its ROM isn't stored: the player says so.
+  const [wanted, setWanted] = useState(null);
   const [preparing, setPreparing] = useState(null); // the version being switched to
   const start = useCallback(
-    async (rep, init, asked) => {
-      const v = chooseVersion({ asked, buffer: rep.buffer, source: rep.source, here: window.location.href, stored, last: lastVersion() });
+    async (rep, init, asked, wantedBefore) => {
+      const choice = chooseVersion({ asked, buffer: rep.buffer, source: rep.source, here: window.location.href, stored, last: lastVersion() });
+      const v = choice.version;
+      const want = choice.wanted && choice.wanted !== v ? choice.wanted : (wantedBefore ?? choice.wanted);
+      setWanted(want);
       setPreparing(v);
       try {
         await activateVersion(v);
@@ -77,7 +83,7 @@ function Main() {
       setVersion(v);
       setInitial(init);
       setReplay(rep);
-      return v;
+      return { version: v, wanted: want };
     },
     [stored],
   );
@@ -91,8 +97,9 @@ function Main() {
       const rep = await makeReplay(name, await r.arrayBuffer(), url);
       const back = from ?? backTo;
       if (from) setBackTo(from);
-      const v = await start(rep, { frame: start0, speed: 1, playing: true }, asked);
-      setQuery({ m64: url, start: start0 || undefined, version: v, ...back });
+      const got = await start(rep, { frame: start0, speed: 1, playing: true }, asked);
+      // The link keeps the version it asked for (or the file names), not a fallback.
+      setQuery({ m64: url, start: start0 || undefined, version: got.wanted ?? got.version, ...back });
     } catch (e) {
       setError(`Couldn't load ${url}: ${e.message ?? e}`);
     }
@@ -110,7 +117,7 @@ function Main() {
         try {
           const rep = await makeReplay(pending.name, pending.buffer, pending.source);
           if (pending.backTo) setBackTo(pending.backTo);
-          await start(rep, { frame: pending.frame, speed: pending.speed, playing: pending.playing, exportJob: pending.exportJob }, pending.version);
+          await start(rep, { frame: pending.frame, speed: pending.speed, playing: pending.playing, exportJob: pending.exportJob }, pending.version, pending.wanted);
         } catch (e) {
           setError(String(e.message ?? e));
         }
@@ -137,10 +144,12 @@ function Main() {
   // `exportJob` reopens the export dialog there (exporting from an earlier frame).
   const rewind = useCallback(
     async (frame, speed, playing, exportJob, toVersion = version) => {
-      await savePending({ name: replay.name, buffer: replay.buffer, source: replay.source, frame, speed, playing, exportJob, backTo, version: toVersion });
+      // A switch to another version is what the user wants from now on.
+      const want = toVersion === version ? wanted : null;
+      await savePending({ name: replay.name, buffer: replay.buffer, source: replay.source, frame, speed, playing, exportJob, backTo, version: toVersion, wanted: want });
       window.location.reload();
     },
-    [replay, backTo, version],
+    [replay, backTo, version, wanted],
   );
 
   // Switching version reloads too (a fresh emulator on the other game build),
@@ -164,7 +173,45 @@ function Main() {
     },
     [stored, replay, rewind],
   );
-  const makePlayer = useCallback((rep, onChange) => (player.current = new Player(rep.pads, onChange)), []);
+  // Another tab can switch the package's single current ROM between this
+  // tab's activateVersion and the game's startup. If the game came up on the
+  // other version, make ours current again and reload (once per tab session).
+  const checkVersion = useRef(null);
+  checkVersion.current = async (got) => {
+    if (!version) return;
+    if (got === version) {
+      try {
+        sessionStorage.removeItem('sm64-viewer:reactivated');
+      } catch {
+        // Nothing to clear.
+      }
+      return;
+    }
+    let retried = false;
+    try {
+      retried = sessionStorage.getItem('sm64-viewer:reactivated') === version;
+      sessionStorage.setItem('sm64-viewer:reactivated', version);
+    } catch {
+      retried = true;
+    }
+    if (retried) {
+      setError(`The game started on ${VERSION_NAME[got]}, not ${VERSION_NAME[version]} (another tab switched it?). Reload to try again.`);
+      return;
+    }
+    await activateVersion(version);
+    const p = player.current;
+    rewind(p?.frame || initial?.frame || 0, p?.speed ?? 1, initial?.playing ?? false, undefined, version);
+  };
+  const makePlayer = useCallback((rep, onChange) => {
+    const p = new Player(rep.pads, onChange);
+    const attach = p.attach.bind(p);
+    p.attach = async (container) => {
+      await attach(container);
+      const got = p.get_version();
+      if (got) await checkVersion.current(got);
+    };
+    return (player.current = p);
+  }, []);
   if (import.meta.env.DEV) window.sm64viewer = { player, version };
 
   // Leaving a replay also reloads, so its emulator instance is released;
@@ -247,7 +294,18 @@ function Main() {
         backLabel={backTo ? ({ oss: '← Cells', routes: '← Route' }[backTo.back] ?? '← Tree') : '← Replays'}
         makePlayer={makePlayer}
         topbarExtra={(view) => (
-          <VersionSwitch running={(view && player.current?.get_version()) || version} stored={stored} onPick={swap} />
+          <>
+            <VersionSwitch running={(view && player.current?.get_version()) || version} stored={stored} onPick={swap} />
+            {wanted && wanted !== version && (
+              <span className="version-notice small" role="status">
+                Made for {VERSION_LABEL[wanted]}, playing on {VERSION_LABEL[version]}.{' '}
+                <button className="link" onClick={() => swap(wanted)}>
+                  Add the {VERSION_LABEL[wanted]} ROM
+                </button>
+              </span>
+            )}
+            {error && <span className="error small">{error}</span>}
+          </>
         )}
       />
       {askRom && (

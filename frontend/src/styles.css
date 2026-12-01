@@ -440,3 +440,11 @@ button.toggle:focus-visible {
   align-items: center;
   gap: 0.4rem;
 }
+.version-notice {
+  color: var(--accent);
+}
+.version-notice button.link {
+  display: inline;
+  color: var(--accent);
+  text-decoration: underline;
+}

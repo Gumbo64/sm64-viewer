@@ -84,6 +84,10 @@ test('US and JP ROMs: detect, store both, switch a replay', { skip: missing ? `m
   page.on('pageerror', (e) => console.log('pageerror:', e.message));
   try {
     await page.route((url) => url.pathname.includes('/test-tas/'), (route) => route.fulfill({ body: fs.readFileSync(RUN) }));
+    // The same movie with a JP header (country 'J'), for a JP movie while only the US ROM is stored.
+    const jpMovie = Buffer.from(fs.readFileSync(RUN));
+    jpMovie[0xe8] = 0x4a;
+    await page.route((url) => url.pathname.includes('/test-tas-jp/'), (route) => route.fulfill({ body: jpMovie }));
 
     // The gate rejects a file that isn't either ROM, naming both hashes.
     await page.goto(base);
@@ -98,13 +102,26 @@ test('US and JP ROMs: detect, store both, switch a replay', { skip: missing ? `m
     fs.rmSync(junk);
     assert.ok(msg.includes('9bef1128717f958171a4afac3ed78ee2bb4e86ce') && msg.includes('8a20a5c83d6ceb0f0506cfc9fa20d8f438cafe51'), msg);
 
-    // The JP ROM first (either is enough to get in), then the US one from the start page.
-    await romInput.setInputFiles(ROM_JP);
+    // The US ROM only, to start with.
+    await romInput.setInputFiles(ROM_US);
     await page.getByText('Load a replay').waitFor({ timeout: 120 * 1000 });
-    assert.match(await page.locator('.rom-status').innerText(), /JP ✓/);
-    await page.locator('.rom-status button', { hasText: 'US' }).click();
-    await page.locator('.rom-dialog input[type=file]').setInputFiles(ROM_US);
-    await page.locator('.rom-status', { hasText: 'US ✓' }).waitFor({ timeout: 60 * 1000 });
+    assert.match(await page.locator('.rom-status').innerText(), /US ✓/);
+    assert.equal(await page.locator('.rom-status button', { hasText: 'JP' }).count(), 1);
+
+    // A JP movie with no JP ROM: plays on US, says so, and the link keeps version=jp.
+    const jpUrl = `${new URL(base).pathname}test-tas-jp/${path.basename(RUN)}`;
+    await page.goto(`${base}?m64=${jpUrl}&start=${FRAME}`, { waitUntil: 'commit' });
+    await pauseAfter(page, FRAME);
+    assert.equal(await running(page), 'us');
+    assert.match(await page.locator('.version-notice').innerText(), /Made for JP, playing on US/);
+    assert.match(page.url(), /version=jp/);
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'version-fallback.png') });
+    // Its "Add the JP ROM" link takes the ROM and reloads on JP.
+    await page.locator('.version-notice button').click();
+    await page.locator('.rom-dialog input[type=file]').setInputFiles(ROM_JP);
+    await page.locator('.version-switch [aria-pressed=true][data-version=jp]').waitFor({ timeout: 5 * 60 * 1000 });
+    await page.waitForFunction(() => window.sm64viewer?.player.current?.get_version() === 'jp', null, { timeout: 5 * 60 * 1000 });
+    assert.equal(await page.locator('.version-notice').count(), 0);
 
     // The run's .m64 header says US ('E'): it opens on US.
     const m64 = `${new URL(base).pathname}test-tas/${path.basename(RUN)}`;
