@@ -1,5 +1,34 @@
 import { useEffect, useState } from 'react';
 import DropZone from './DropZone';
+import { RomDialog } from './RomGate';
+import { useRoms } from '../lib/romContext';
+import { VERSIONS, VERSION_LABEL, VERSION_NAME } from '../lib/roms';
+
+/** The stored ROMs (US / JP), with a button to add a missing one. */
+function RomStatus() {
+  const { stored } = useRoms();
+  const [ask, setAsk] = useState(null);
+  return (
+    <>
+    <p className="muted small rom-status">
+      ROMs:
+      {VERSIONS.map((v) =>
+        stored.includes(v) ? (
+          <span key={v} title={`${VERSION_NAME[v]} is stored in this browser`}>
+            {VERSION_LABEL[v]} ✓
+          </span>
+        ) : (
+          <button key={v} className="toggle" onClick={() => setAsk(v)} title={`Add the ${VERSION_NAME[v]} ROM`}>
+            + {VERSION_LABEL[v]}
+          </button>
+        ),
+      )}
+      <span>· a replay plays on the version its file names (the listed runs on US) and can be switched while it plays.</span>
+    </p>
+    {ask && <RomDialog version={ask} onCancel={() => setAsk(null)} onDone={() => setAsk(null)} />}
+    </>
+  );
+}
 
 const BASE = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 const PREFS_KEY = 'sm64-viewer:timeline';
@@ -246,6 +275,7 @@ export default function ReplayPicker({ onFile, onUrl, onTree, onOss, onRoutes, e
           Raw input files (4 bytes per frame, as written by sm64-AI-binds and sm64-twin) and Mupen64 .m64
           files (with the 0x400-byte header) are both detected automatically.
         </p>
+        <RomStatus />
 
         <h2>From a URL</h2>
         <form

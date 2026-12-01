@@ -1,9 +1,11 @@
 // An area's collision geometry, read from the user's own ROM (cached by
 // RomGate), so the site never ships Nintendo's level data: the ROM offsets
 // come from collisionTable.js (objective-rrt/tools/rom_collision_table.py).
+// The offsets are the US ROM's, so this reads the stored US ROM; with only
+// the Japanese one stored there is no geometry (the views draw without it).
 // Returns the tree view's geometry shape: { v: [x,y,z,...], t: [i0,i1,i2,...],
 // s: [type index per triangle], types: [surface name], water: [] }.
-import { getROM } from 'sm64-binds-frontend';
+import { getRom } from '../lib/roms';
 import { COLLISION, FORCE_TYPES, SURFACE_NAMES } from './collisionTable';
 
 const FORCE = new Set(FORCE_TYPES);
@@ -11,9 +13,11 @@ let romPromise = null;
 const blocks = new Map();
 
 async function rom() {
-  romPromise ??= getROM().then((r) => new Uint8Array(r instanceof ArrayBuffer ? r : r.buffer ?? r));
+  romPromise ??= getRom('us').then((r) => (r ? new Uint8Array(r instanceof ArrayBuffer ? r : r.buffer ?? r) : null));
   return romPromise;
 }
+
+const EMPTY = { v: [], t: [], s: [], types: [], water: [] };
 
 /** MIO0 decompression (the format of the ROM's compressed level segments). */
 function mio0(data, off) {
@@ -39,9 +43,13 @@ function mio0(data, off) {
 
 export async function romGeometry(level, area) {
   const where = COLLISION[`${level}:${area}`];
-  if (!where) return { v: [], t: [], s: [], types: [], water: [] };
+  if (!where) return EMPTY;
   const [blockOff, pos] = where;
-  if (!blocks.has(blockOff)) blocks.set(blockOff, mio0(await rom(), blockOff));
+  if (!blocks.has(blockOff)) {
+    const data = await rom();
+    if (!data) return EMPTY;
+    blocks.set(blockOff, mio0(data, blockOff));
+  }
   const d = blocks.get(blockOff);
   const dv = new DataView(d.buffer);
   // surface_load.c: 0x40, vertex count, vertices (3 s16); then per surface

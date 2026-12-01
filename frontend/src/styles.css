@@ -402,3 +402,41 @@ button.toggle:focus-visible {
   display: flex;
   gap: 0.5rem;
 }
+
+/* Game version (US / JP): the player's top-bar switch and the ROM dialog */
+.version-switch {
+  display: inline-flex;
+  gap: 0.2rem;
+}
+.version-switch button.toggle {
+  padding: 0.15rem 0.5rem;
+  font-size: 0.75rem;
+}
+.version-switch button.toggle.missing {
+  opacity: 0.55;
+  border-style: dashed;
+}
+.rom-hashes {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  word-break: break-all;
+}
+.rom-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(0, 0, 0, 0.6);
+}
+.rom-dialog h2 {
+  margin-top: 0;
+}
+.rom-status {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
