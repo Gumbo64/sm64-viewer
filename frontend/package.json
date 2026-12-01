@@ -9,14 +9,16 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test:tas": "SM64_BINDS_FRONTEND=${SM64_BINDS_FRONTEND:-../../sm64-binds/javascript} xvfb-run -a node --test tests/tas.test.js",
-    "test:oss": "node --test src/oss/*.test.js"
+    "test:tas": "SM64_BINDS_FRONTEND=${SM64_BINDS_FRONTEND:-../../sm64-binds-jp/javascript} xvfb-run -a node --test tests/tas.test.js",
+    "test:versions": "SM64_BINDS_FRONTEND=${SM64_BINDS_FRONTEND:-../../sm64-binds-jp/javascript} xvfb-run -a node --test tests/versions.test.js",
+    "test:oss": "node --test src/oss/*.test.js",
+    "test:lib": "node --test src/lib/*.test.js"
   },
   "dependencies": {
     "mp4-muxer": "^5.2.2",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
-    "sm64-binds-frontend": "^2.2.0",
+    "sm64-binds-frontend": "file:../../sm64-binds-jp/javascript",
     "three": "0.160.0",
     "vite-plugin-wasm": "^3.5.0"
   },
