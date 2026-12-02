@@ -10,7 +10,9 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test:tas": "SM64_BINDS_FRONTEND=${SM64_BINDS_FRONTEND:-../../sm64-binds/javascript} xvfb-run -a node --test tests/tas.test.js",
-    "test:oss": "node --test src/oss/*.test.js"
+    "test:versions": "SM64_BINDS_FRONTEND=${SM64_BINDS_FRONTEND:-../../sm64-binds/javascript} xvfb-run -a node --test tests/versions.test.js",
+    "test:oss": "node --test src/oss/*.test.js",
+    "test:lib": "node --test src/lib/*.test.js"
   },
   "dependencies": {
     "mp4-muxer": "^5.2.2",
