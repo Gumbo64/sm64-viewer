@@ -6,6 +6,7 @@ import path from 'node:path';
 // SM64_BINDS_FRONTEND=<path to sm64-binds/javascript> uses a local checkout of
 // sm64-binds-frontend (and so its game build) instead of the npm package.
 const localBinds = process.env.SM64_BINDS_FRONTEND && path.resolve(process.env.SM64_BINDS_FRONTEND);
+const linkedBinds = path.resolve(import.meta.dirname, '../../sm64-binds/javascript');
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -25,11 +26,12 @@ export default defineConfig({
     ] : [],
   },
   server: {
-    ...(localBinds ? { fs: { allow: ['..', localBinds] } } : {}),
+    fs: { allow: ['..', linkedBinds, ...(localBinds ? [localBinds] : [])] },
     // The Objective-RRT tree server (objective-rrt/tools/viz.py) for the tree view,
     // and the objective-scattershot data server (objective-scattershot/tools/serve.py).
     proxy: {
       '/obrrt': { target: 'http://localhost:8090', rewrite: (p) => p.replace(/^\/obrrt/, '') },
+      '/oss2-api': { target: 'http://localhost:8095', rewrite: (p) => p.replace(/^\/oss2-api/, '') },
       '/oss': { target: 'http://localhost:8091', rewrite: (p) => p.replace(/^\/oss/, '') },
     },
   },

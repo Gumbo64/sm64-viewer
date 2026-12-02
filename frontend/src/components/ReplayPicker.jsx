@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import DropZone from './DropZone';
+import StarChart from './StarChart';
 
 const BASE = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 const PREFS_KEY = 'sm64-viewer:timeline';
@@ -62,8 +63,15 @@ function formatDay(day) {
  * - `regions`: [{ from, to?, label, note?, color? }] annotating frame ranges of the
  *   replay (on an entry or a table row with a `file`), shown on the viewer's
  *   timeline and over the picture; see lib/regions.js
+ * - `stars`: { got, total, groups: [{ name, short, stars: [{ name, got, step?, frame? }] }],
+ *   switches?: [{ name, got }], note? }: a board of which stars a run has and which are left;
+ *   a star with a `frame` opens the entry's replay just before it
+ * - `progress`: a campaign progress file in public/replays (tools/seg120/progress_json.py), drawn live as
+ *   stars by samples searched with the keys and cap switches marked
  */
 function TimelineEntry({ ex, onUrl }) {
+  // The chart's hovered point ([samples, stars, wall time, step, route frame]): the board shows that moment.
+  const [upto, setUpto] = useState(null);
   const at = when(ex);
   const time = validDate(at) && !dateOnly(ex) && (
     <time className="tl-time" dateTime={at.toISOString()} title={at.toString()}>
@@ -95,6 +103,8 @@ function TimelineEntry({ ex, onUrl }) {
       ) : (
         <div className="tl-card tl-static">{head}</div>
       )}
+      {ex.progress && <StarChart file={ex.progress} onHover={setUpto} />}
+      {ex.stars && <StarBoard board={ex.stars} file={ex.file} onUrl={onUrl} title={ex.title} upto={upto} />}
       {ex.table && <ResultTable table={ex.table} onUrl={onUrl} title={ex.title} />}
       {ex.image && <img className="tl-image" src={ex.image.startsWith('http') ? ex.image : `${BASE}${ex.image}`} alt={ex.alt ?? ex.title} />}
       {links.length > 0 && (
@@ -107,6 +117,79 @@ function TimelineEntry({ ex, onUrl }) {
         </div>
       )}
     </>
+  );
+}
+
+/** Which stars a run has (gold) and which are left (outline), one row per course. */
+function StarBoard({ board, file, onUrl, title, upto }) {
+  const [open, setOpen] = useState(true);
+  // While the chart is hovered: only the stars had by then, by the star's route frame (else its campaign step);
+  // a star with neither shows as had only at the latest point.
+  const had = (x) => {
+    if (!upto || !x.got) return x.got;
+    const [, , , step, frame] = upto;
+    if (x.frame != null && frame != null) return x.frame <= frame;
+    if (x.step != null && step != null) return x.step <= step;
+    return upto[1] >= board.got;
+  };
+  const gotNow = upto ? board.groups.reduce((a, g) => a + g.stars.filter(had).length, 0) : board.got;
+  const left = board.total - gotNow;
+  const tip = (x) =>
+    `${x.name}: ${x.got ? 'collected' : 'not yet'}` +
+    (x.got && x.frame ? ` at route frame ${x.frame}${x.step != null ? ` (campaign step ${x.step})` : ''}` : '');
+  return (
+    <div className="star-board">
+      <button className="star-board-head toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <b>{gotNow}</b> of {board.total} stars · {left} left{upto ? ` · at step ${upto[3]}` : ''} {open ? '▾' : '▸'}
+      </button>
+      {open && (
+        <>
+          <div className="star-grid" role="table" aria-label="Stars collected and left">
+            {board.groups.map((g) => {
+              const n = g.stars.filter(had).length;
+              return (
+                <div className="star-row" role="row" key={g.short}>
+                  <span className="star-course" role="rowheader" title={g.name}>
+                    {g.short}
+                  </span>
+                  <span className="star-cells" role="cell">
+                    {g.stars.map((x, i) => {
+                      const play = x.got && x.frame && file;
+                      const h = had(x);
+                      return (
+                        <button
+                          key={i}
+                          className={`star-cell${h ? ' got' : ''}${play ? ' playable' : ''}${upto && x.got && !h ? ' later' : ''}`}
+                          title={tip(x)}
+                          aria-label={tip(x)}
+                          disabled={!play}
+                          onClick={() => play && onUrl(`${BASE}replays/${file}`, Math.max(0, x.frame - 150), `${title}: ${x.name}`)}
+                        >
+                          {h ? '★' : '☆'}
+                        </button>
+                      );
+                    })}
+                  </span>
+                  <span className="star-count muted small" role="cell">
+                    {n}/{g.stars.length}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+          {board.switches && (
+            <p className="small star-switches">
+              {board.switches.map((w) => (
+                <span key={w.name} className={w.got ? 'got' : 'muted'}>
+                  {w.got ? '■' : '□'} {w.name}
+                </span>
+              ))}
+            </p>
+          )}
+          {board.note && <p className="muted small tl-note">{board.note}</p>}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -194,7 +277,7 @@ function ResultTable({ table, onUrl, title }) {
 }
 
 /** Start screen: open a file, pick a bundled example, or load from a URL. */
-export default function ReplayPicker({ onFile, onUrl, onTree, onOss, onRoutes, error }) {
+export default function ReplayPicker({ onFile, onUrl, onTree, onOss, onOss2, onRoutes, onAr, onEvo, error }) {
   const [examples, setExamples] = useState([]);
   const [url, setUrl] = useState('');
   const [prefs, setPrefs] = useState(loadPrefs);
@@ -234,9 +317,24 @@ export default function ReplayPicker({ onFile, onUrl, onTree, onOss, onRoutes, e
               Scattershots ▸
             </button>
           )}
+          {onOss2 && (
+            <button className="toggle" onClick={onOss2} title="OSS2 Atlas-Directive 3D Live Visualizer & Full Atlas Explorer">
+              Atlas Live (oss2) ▸
+            </button>
+          )}
           {onRoutes && (
             <button className="toggle" onClick={onRoutes} title="objective-rrt-v2's landmark-route (legs) runs">
               Routes ▸
+            </button>
+          )}
+          {onAr && (
+            <button className="toggle" onClick={onAr} title="objective-rrt-v2's agent route sessions (ar), live">
+              Agent routes ▸
+            </button>
+          )}
+          {onEvo && (
+            <button className="toggle" onClick={onEvo} title="Interactive 3D SM64 model evolution & live click-to-sample scattershot">
+              Model evolution ▸
             </button>
           )}
           </div>

@@ -1,0 +1,1079 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { Line2 } from 'three/examples/jsm/lines/Line2.js';
+import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+import { romGeometry } from '../tree/romGeometry';
+import { nameColor } from '../oss/zones';
+import {
+  formatClock,
+  formatLevelArea,
+  formatNum,
+  getFacetVolumeInfo,
+  kindColor,
+} from './api';
+
+const VIRIDIS = ['#440154', '#482878', '#3e4989', '#31688e', '#26828e', '#1f9e89', '#35b779', '#6ece58', '#b5de2b', '#fde725'].map(
+  (c) => new THREE.Color(c),
+);
+const REDCOIN_RAMP = ['#2563eb', '#f97316', '#ef4444', '#dc2626', '#f43f5e', '#ec4899', '#eab308', '#facc15', '#fef08a'].map(
+  (c) => new THREE.Color(c),
+);
+const STAR_PALETTE = [
+  '#64748b', '#38bdf8', '#22d3ee', '#34d399', '#a3e635',
+  '#facc15', '#fbbf24', '#fb923c', '#f87171', '#f472b6',
+  '#c084fc', '#a78bfa', '#818cf8', '#60a5fa', '#2dd4bf',
+  '#4ade80', '#fde047',
+].map((c) => new THREE.Color(c));
+const GREY = new THREE.Color('#475569');
+
+function sampleRamp(stops, t) {
+  const x = Math.max(0, Math.min(1, t)) * (stops.length - 1);
+  const i = Math.min(stops.length - 2, Math.floor(x));
+  return stops[i].clone().lerp(stops[i + 1], x - i);
+}
+
+function surfaceColor(type, ny) {
+  if (/PAINTING/.test(type)) return '#c9a227';
+  if (/BURNING/.test(type)) return '#b8442e';
+  if (/WATER/.test(type)) return '#2f6fb0';
+  if (/WARP/.test(type)) return '#8a5cc7';
+  if (/HANGABLE/.test(type)) return '#4f8a6a';
+  if (/SLIPPERY/.test(type) && !/NOT_SLIPPERY/.test(type)) return ny > 0.5 ? '#7d8fae' : '#4a5670';
+  return ny > 0.5 ? '#6b7486' : ny < -0.5 ? '#2a2f3b' : '#454c5c';
+}
+
+function buildLevelMesh(d) {
+  const { v, t: tri } = d;
+  if (!tri || !tri.length) return null;
+  const pos = [];
+  const col = [];
+  const c = new THREE.Color();
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const e = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  const w = new THREE.Vector3();
+
+  for (let i = 0; i < tri.length / 3; i++) {
+    const type = d.types[d.s[i]] ?? '';
+    if (/DEATH_PLANE/.test(type)) continue;
+    const i0 = tri[3 * i];
+    const i1 = tri[3 * i + 1];
+    const i2 = tri[3 * i + 2];
+    a.set(v[3 * i0], v[3 * i0 + 1], v[3 * i0 + 2]);
+    b.set(v[3 * i1], v[3 * i1 + 1], v[3 * i1 + 2]);
+    e.set(v[3 * i2], v[3 * i2 + 1], v[3 * i2 + 2]);
+    n.subVectors(b, a).cross(w.subVectors(e, a)).normalize();
+    c.set(surfaceColor(type, n.y));
+    for (const p of [a, b, e]) {
+      pos.push(p.x, p.y, p.z);
+      col.push(c.r, c.g, c.b);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  const mat = new THREE.MeshLambertMaterial({
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    transparent: false,
+    opacity: 1,
+    polygonOffset: true,
+    polygonOffsetFactor: 2,
+    polygonOffsetUnits: 2,
+  });
+  const mesh = new THREE.Mesh(g, mat);
+  mesh.renderOrder = -2;
+  return mesh;
+}
+
+function disposeGroup(group) {
+  if (!group) return;
+  while (group.children.length > 0) {
+    const child = group.children[0];
+    group.remove(child);
+    child.traverse((o) => {
+      o.geometry?.dispose();
+      if (o.material) {
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of mats) {
+          if (m.map && m.map._oss2Owned) m.map.dispose();
+          m.dispose();
+        }
+      }
+    });
+  }
+}
+
+function makeCirclePointTexture() {
+  const sz = 64;
+  const cv = document.createElement('canvas');
+  cv.width = sz;
+  cv.height = sz;
+  const ctx = cv.getContext('2d');
+  const grad = ctx.createRadialGradient(sz / 2, sz / 2, 2, sz / 2, sz / 2, sz / 2);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.55, 'rgba(255,255,255,0.92)');
+  grad.addColorStop(0.85, 'rgba(255,255,255,0.35)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, sz, sz);
+  const tex = new THREE.CanvasTexture(cv);
+  tex._oss2Owned = false;
+  return tex;
+}
+
+function makeLabelSprite(text, accentHex, subtext = '') {
+  const cv = document.createElement('canvas');
+  const ctx = cv.getContext('2d');
+  ctx.font = 'bold 26px ui-sans-serif, system-ui, sans-serif';
+  const tw = Math.ceil(ctx.measureText(text).width);
+  ctx.font = '600 18px ui-monospace, Menlo, monospace';
+  const sw = subtext ? Math.ceil(ctx.measureText(subtext).width) : 0;
+  const w = Math.max(120, Math.max(tw, sw) + 34);
+  const h = subtext ? 68 : 44;
+  cv.width = w;
+  cv.height = h;
+
+  // Rounded dark badge
+  const r = 10;
+  ctx.fillStyle = 'rgba(10, 14, 24, 0.88)';
+  ctx.beginPath();
+  ctx.roundRect(2, 2, w - 4, h - 4, r);
+  ctx.fill();
+  ctx.strokeStyle = accentHex;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 26px ui-sans-serif, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, w / 2, subtext ? 24 : h / 2);
+
+  if (subtext) {
+    ctx.fillStyle = accentHex;
+    ctx.font = '600 18px ui-monospace, Menlo, monospace';
+    ctx.fillText(subtext, w / 2, 50);
+  }
+
+  const tex = new THREE.CanvasTexture(cv);
+  tex._oss2Owned = true;
+  tex.minFilter = THREE.LinearFilter;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false });
+  const sp = new THREE.Sprite(mat);
+  sp.scale.set(w * 2.1, h * 2.1, 1);
+  sp.renderOrder = 30;
+  return sp;
+}
+
+function buildStageGridHelper(bounds, gridLog2, colorHex) {
+  const [x0, y0, z0, x1, , z1] = bounds;
+  const step = 1 << (gridLog2 || 8);
+  const gx0 = Math.floor(x0 / step) * step;
+  const gx1 = Math.ceil(x1 / step) * step;
+  const gz0 = Math.floor(z0 / step) * step;
+  const gz1 = Math.ceil(z1 / step) * step;
+  // Cap line count to avoid massive geometry on huge spans
+  const nx = Math.max(1, Math.round((gx1 - gx0) / step));
+  const nz = Math.max(1, Math.round((gz1 - gz0) / step));
+  const strideX = Math.max(1, Math.ceil(nx / 48));
+  const strideZ = Math.max(1, Math.ceil(nz / 48));
+  const pts = [];
+  const y = y0 - 8;
+  for (let x = gx0; x <= gx1; x += step * strideX) {
+    pts.push(x, y, gz0, x, y, gz1);
+  }
+  for (let z = gz0; z <= gz1; z += step * strideZ) {
+    pts.push(gx0, y, z, gx1, y, z);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  return new THREE.LineSegments(
+    geo,
+    new THREE.LineBasicMaterial({ color: colorHex, transparent: true, opacity: 0.38, depthWrite: false }),
+  );
+}
+
+export default function Oss2Map3D({
+  level,
+  area,
+  cells,
+  lineage,
+  facetsInLevel,
+  toggles,
+  selectedFacetId,
+  selectedCell,
+  onSelectFacet,
+  onSelectCell,
+  focusRequest, // { id, center, radius, seq }
+  fitSeq,
+  stageNameById,
+}) {
+  const hostRef = useRef(null);
+  const threeRef = useRef(null);
+  const [geomStatus, setGeomStatus] = useState('idle'); // idle | loading | ready | none | err
+  const [hoverInfo, setHoverInfo] = useState(null);
+
+  const onSelectFacetRef = useRef(onSelectFacet);
+  onSelectFacetRef.current = onSelectFacet;
+  const onSelectCellRef = useRef(onSelectCell);
+  onSelectCellRef.current = onSelectCell;
+
+  // Filtered cells according to toggles
+  const filteredCells = useMemo(() => {
+    if (!cells || !cells.length || !toggles.showCells) return [];
+    return cells.filter((c) => {
+      if (!toggles.showBusy && c.busy) return false;
+      if (toggles.redCoinsOnly && !(c.red_coins > 0)) return false;
+      return true;
+    });
+  }, [cells, toggles.showCells, toggles.showBusy, toggles.redCoinsOnly]);
+
+  const cellById = useMemo(() => {
+    const m = new Map();
+    for (const c of cells || []) m.set(c.id, c);
+    return m;
+  }, [cells]);
+
+  // 1. Initialize Three.js scene once
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#070a10');
+
+    const camera = new THREE.PerspectiveCamera(48, el.clientWidth / Math.max(1, el.clientHeight), 20, 120000);
+    camera.position.set(0, 4800, 6800);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(el.clientWidth, el.clientHeight);
+    el.innerHTML = '';
+    el.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.maxDistance = 55000;
+    controls.minDistance = 120;
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.72));
+    const dl1 = new THREE.DirectionalLight(0xffffff, 0.72);
+    dl1.position.set(0.45, 0.9, 0.35);
+    scene.add(dl1);
+    const dl2 = new THREE.DirectionalLight(0x88b0ff, 0.3);
+    dl2.position.set(-0.55, -0.35, -0.55);
+    scene.add(dl2);
+
+    const geomGroup = new THREE.Group();
+    const volumesGroup = new THREE.Group();
+    const cellsGroup = new THREE.Group();
+    const lineageGroup = new THREE.Group();
+    const selectionGroup = new THREE.Group();
+    scene.add(geomGroup, volumesGroup, cellsGroup, lineageGroup, selectionGroup);
+
+    const pointTex = makeCirclePointTexture();
+    const raycaster = new THREE.Raycaster();
+    raycaster.params.Points.threshold = 130;
+    const ndc = new THREE.Vector2();
+
+    const state = {
+      scene,
+      camera,
+      renderer,
+      controls,
+      geomGroup,
+      volumesGroup,
+      cellsGroup,
+      lineageGroup,
+      selectionGroup,
+      pointTex,
+      geomMesh: null,
+      pickableVolumes: [], // [{ mesh, node, info }]
+      pointsObj: null,
+      pointsCells: [],
+      lineMats: [],
+      pulseMeshes: [],
+      fitCamera(box) {
+        if (!box || box.isEmpty()) return;
+        const c = box.getCenter(new THREE.Vector3());
+        const sz = box.getSize(new THREE.Vector3());
+        const span = Math.max(1800, sz.length());
+        controls.target.copy(c);
+        camera.position.set(c.x + span * 0.52, c.y + span * 0.56, c.z + span * 0.58);
+        controls.update();
+      },
+      focusPoint(center, radius = 900) {
+        const c = new THREE.Vector3(center[0], center[1], center[2]);
+        const dist = Math.max(1100, Math.min(8500, radius * 2.8));
+        controls.target.copy(c);
+        camera.position.set(c.x + dist * 0.62, c.y + dist * 0.52, c.z + dist * 0.62);
+        controls.update();
+      },
+    };
+    threeRef.current = state;
+
+    let downXY = null;
+    const setNdc = (ev) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      ndc.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+      ndc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+      return rect;
+    };
+
+    const onPointerDown = (ev) => {
+      if (ev.button !== 0) return;
+      downXY = [ev.clientX, ev.clientY];
+    };
+
+    const onPointerMove = (ev) => {
+      const rect = setNdc(ev);
+      raycaster.setFromCamera(ndc, camera);
+      const volMeshes = state.pickableVolumes.map((v) => v.mesh);
+      if (volMeshes.length) {
+        const hits = raycaster.intersectObjects(volMeshes, false);
+        if (hits.length) {
+          const hitObj = hits[0].object;
+          const meta = hitObj.userData?.oss2Facet;
+          if (meta) {
+            renderer.domElement.style.cursor = 'pointer';
+            setHoverInfo({
+              x: ev.clientX - rect.left,
+              y: ev.clientY - rect.top,
+              type: 'facet',
+              node: meta,
+            });
+            return;
+          }
+        }
+      }
+      if (state.pointsObj && state.pointsCells.length) {
+        const phits = raycaster.intersectObject(state.pointsObj, false);
+        if (phits.length) {
+          const idx = phits[0].index;
+          const cell = state.pointsCells[idx];
+          if (cell) {
+            renderer.domElement.style.cursor = 'pointer';
+            setHoverInfo({
+              x: ev.clientX - rect.left,
+              y: ev.clientY - rect.top,
+              type: 'cell',
+              cell,
+            });
+            return;
+          }
+        }
+      }
+      renderer.domElement.style.cursor = 'grab';
+      setHoverInfo(null);
+    };
+
+    const onPointerUp = (ev) => {
+      if (ev.button !== 0 || !downXY) return;
+      const distSq = (ev.clientX - downXY[0]) ** 2 + (ev.clientY - downXY[1]) ** 2;
+      downXY = null;
+      if (distSq > 25) return; // dragged to orbit
+
+      setNdc(ev);
+      raycaster.setFromCamera(ndc, camera);
+
+      // 1. Check 3D Facet volumes first (pick closest hit)
+      const volMeshes = state.pickableVolumes.map((v) => v.mesh);
+      if (volMeshes.length) {
+        const hits = raycaster.intersectObjects(volMeshes, false);
+        if (hits.length) {
+          const meta = hits[0].object.userData?.oss2Facet;
+          if (meta) {
+            onSelectFacetRef.current?.(meta.id);
+            return;
+          }
+        }
+      }
+
+      // 2. Check Atlas cell points
+      if (state.pointsObj && state.pointsCells.length) {
+        const phits = raycaster.intersectObject(state.pointsObj, false);
+        if (phits.length) {
+          const cell = state.pointsCells[phits[0].index];
+          if (cell) {
+            onSelectCellRef.current?.(cell);
+            return;
+          }
+        }
+      }
+    };
+
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointermove', onPointerMove);
+    renderer.domElement.addEventListener('pointerup', onPointerUp);
+
+    const ro = new ResizeObserver(() => {
+      const w = el.clientWidth;
+      const h = Math.max(1, el.clientHeight);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      for (const m of state.lineMats) m.resolution.set(w, h);
+    });
+    ro.observe(el);
+
+    let raf = 0;
+    const clock = new THREE.Clock();
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      const t = clock.getElapsedTime();
+      if (state.pulseMeshes.length) {
+        const s = 1 + Math.sin(t * 4.2) * 0.045;
+        for (const m of state.pulseMeshes) m.scale.setScalar(s);
+      }
+      controls.update();
+      renderer.render(scene, camera);
+    };
+    tick();
+
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointermove', onPointerMove);
+      renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      disposeGroup(geomGroup);
+      disposeGroup(volumesGroup);
+      disposeGroup(cellsGroup);
+      disposeGroup(lineageGroup);
+      disposeGroup(selectionGroup);
+      pointTex.dispose();
+      controls.dispose();
+      renderer.dispose();
+      threeRef.current = null;
+    };
+  }, []);
+
+  // 2. Load SM64 ROM level collision geometry when level/area changes
+  useEffect(() => {
+    const st = threeRef.current;
+    if (!st || level == null) return;
+    let cancelled = false;
+    disposeGroup(st.geomGroup);
+    st.geomMesh = null;
+    setGeomStatus('loading');
+
+    romGeometry(level, area || 1)
+      .then((d) => {
+        if (cancelled) return;
+        const mesh = buildLevelMesh(d);
+        if (!mesh) {
+          setGeomStatus('none');
+          return;
+        }
+        st.geomGroup.add(mesh);
+        st.geomMesh = mesh;
+        setGeomStatus('ready');
+        // Fit camera to level geometry if no explicit focus is pending
+        const box = new THREE.Box3().setFromObject(mesh);
+        if (!box.isEmpty()) st.fitCamera(box);
+      })
+      .catch(() => {
+        if (!cancelled) setGeomStatus('err');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [level, area]);
+
+  // 3. Apply level geometry opacity & wireframe toggles
+  useEffect(() => {
+    const st = threeRef.current;
+    if (!st || !st.geomMesh) return;
+    const op = toggles.levelOpacity;
+    st.geomMesh.visible = op > 0.01;
+    st.geomMesh.material.transparent = op < 0.99;
+    st.geomMesh.material.opacity = op;
+    st.geomMesh.material.depthWrite = op >= 0.85;
+    st.geomMesh.material.wireframe = Boolean(toggles.levelWireframe);
+    st.geomMesh.material.needsUpdate = true;
+  }, [toggles.levelOpacity, toggles.levelWireframe, geomStatus]);
+
+  // 4. Rebuild semi-transparent 3D Facet Volumes
+  useEffect(() => {
+    const st = threeRef.current;
+    if (!st) return;
+    disposeGroup(st.volumesGroup);
+    st.pickableVolumes = [];
+    st.pulseMeshes = [];
+
+    const opacity = toggles.volumeOpacity;
+
+    for (const node of facetsInLevel || []) {
+      const info = getFacetVolumeInfo(node);
+      if (!info) continue;
+
+      const isSelected = node.id === selectedFacetId;
+      const colorHex = kindColor(node.kind);
+      const color = new THREE.Color(colorHex);
+      const cellsCount = node.stats?.cells || 0;
+
+      // Visibility filters by volume kind
+      if (info.type === 'lens_sphere' || info.type === 'lens_box') {
+        if (!toggles.showLens) continue;
+      } else if (info.type === 'side_plane') {
+        if (!toggles.showSide) continue;
+      } else if (info.type === 'stage_bounds') {
+        if (!toggles.showStageGrid) continue;
+      } else if (info.type === 'quest_marker') {
+        if (!toggles.showQuest) continue;
+      }
+
+      const grp = new THREE.Group();
+
+      if (info.type === 'lens_sphere') {
+        const [cx, cy, cz] = info.center;
+        grp.position.set(cx, cy, cz);
+        const geo = new THREE.SphereGeometry(info.radius, 28, 20);
+        const mat = new THREE.MeshPhongMaterial({
+          color,
+          emissive: isSelected ? color : new THREE.Color('#000000'),
+          emissiveIntensity: isSelected ? 0.55 : 0.12,
+          transparent: true,
+          opacity: isSelected ? Math.min(0.62, opacity + 0.22) : opacity,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.renderOrder = isSelected ? 14 : 6;
+        mesh.userData.oss2Facet = node;
+        grp.add(mesh);
+        st.pickableVolumes.push({ mesh, node, info });
+
+        if (toggles.showWireframes || isSelected) {
+          const wf = new THREE.LineSegments(
+            new THREE.WireframeGeometry(new THREE.SphereGeometry(info.radius * 1.003, 18, 12)),
+            new THREE.LineBasicMaterial({
+              color: isSelected ? '#ffffff' : colorHex,
+              transparent: true,
+              opacity: isSelected ? 0.95 : 0.45,
+              depthWrite: false,
+            }),
+          );
+          wf.renderOrder = 15;
+          grp.add(wf);
+          if (isSelected) st.pulseMeshes.push(wf);
+        }
+
+        // Center beacon
+        const core = new THREE.Mesh(
+          new THREE.SphereGeometry(Math.max(35, Math.min(90, info.radius * 0.12)), 14, 10),
+          new THREE.MeshBasicMaterial({ color: isSelected ? '#ffffff' : colorHex }),
+        );
+        grp.add(core);
+
+        if (toggles.showLabels) {
+          const lbl = makeLabelSprite(node.name, colorHex, cellsCount > 0 ? `${formatNum(cellsCount)} cells` : 'Lens');
+          lbl.position.set(0, info.radius + 140, 0);
+          grp.add(lbl);
+        }
+      } else if (info.type === 'lens_box') {
+        const [cx, cy, cz] = info.center;
+        const sx = Math.max(40, Math.abs(info.max[0] - info.min[0]));
+        const sy = Math.max(40, Math.abs(info.max[1] - info.min[1]));
+        const sz = Math.max(40, Math.abs(info.max[2] - info.min[2]));
+        grp.position.set(cx, cy, cz);
+        const geo = new THREE.BoxGeometry(sx, sy, sz);
+        const mat = new THREE.MeshPhongMaterial({
+          color,
+          emissive: isSelected ? color : new THREE.Color('#000000'),
+          emissiveIntensity: isSelected ? 0.5 : 0.1,
+          transparent: true,
+          opacity: isSelected ? Math.min(0.6, opacity + 0.2) : opacity,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.userData.oss2Facet = node;
+        mesh.renderOrder = 6;
+        grp.add(mesh);
+        st.pickableVolumes.push({ mesh, node, info });
+
+        if (toggles.showWireframes || isSelected) {
+          const edges = new THREE.LineSegments(
+            new THREE.EdgesGeometry(geo),
+            new THREE.LineBasicMaterial({ color: isSelected ? '#ffffff' : colorHex, transparent: true, opacity: isSelected ? 1 : 0.65 }),
+          );
+          grp.add(edges);
+          if (isSelected) st.pulseMeshes.push(edges);
+        }
+        if (toggles.showLabels) {
+          const lbl = makeLabelSprite(node.name, colorHex, cellsCount > 0 ? `${formatNum(cellsCount)} cells` : 'Lens Box');
+          lbl.position.set(0, sy * 0.5 + 140, 0);
+          grp.add(lbl);
+        }
+      } else if (info.type === 'side_plane') {
+        const [px, py, pz] = info.center;
+        const nVec = new THREE.Vector3(info.normal[0], info.normal[1], info.normal[2]).normalize();
+        const r = info.radius;
+        grp.position.set(px, py, pz);
+
+        const discGeo = new THREE.CircleGeometry(r, 40);
+        const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), nVec);
+        const discMat = new THREE.MeshPhongMaterial({
+          color,
+          emissive: isSelected ? color : new THREE.Color('#000000'),
+          emissiveIntensity: isSelected ? 0.55 : 0.15,
+          transparent: true,
+          opacity: isSelected ? Math.min(0.65, opacity + 0.22) : Math.max(0.14, opacity * 0.95),
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        const disc = new THREE.Mesh(discGeo, discMat);
+        disc.quaternion.copy(q);
+        disc.renderOrder = isSelected ? 14 : 7;
+        disc.userData.oss2Facet = node;
+        grp.add(disc);
+        st.pickableVolumes.push({ mesh: disc, node, info });
+
+        // Perimeter ring
+        const ringGeo = new THREE.RingGeometry(r * 0.96, r, 48);
+        const ring = new THREE.Mesh(
+          ringGeo,
+          new THREE.MeshBasicMaterial({
+            color: isSelected ? '#ffffff' : colorHex,
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: isSelected ? 1.0 : 0.72,
+            depthWrite: false,
+          }),
+        );
+        ring.quaternion.copy(q);
+        ring.renderOrder = 15;
+        grp.add(ring);
+        if (isSelected) st.pulseMeshes.push(ring);
+
+        // Positive half-space arrow (+normal, bright green/gold)
+        const arrowLen = Math.min(1100, Math.max(420, r * 0.6));
+        const posArrow = new THREE.ArrowHelper(
+          nVec,
+          new THREE.Vector3(0, 0, 0),
+          arrowLen,
+          isSelected ? 0xffffff : 0x34d399,
+          Math.min(220, arrowLen * 0.28),
+          Math.min(130, arrowLen * 0.16),
+        );
+        grp.add(posArrow);
+
+        // Subtle negative half-space stub (-normal, red)
+        const negArrow = new THREE.ArrowHelper(
+          nVec.clone().negate(),
+          new THREE.Vector3(0, 0, 0),
+          arrowLen * 0.42,
+          0xf43f5e,
+          Math.min(110, arrowLen * 0.16),
+          Math.min(75, arrowLen * 0.1),
+        );
+        grp.add(negArrow);
+
+        if (toggles.showLabels) {
+          const lbl = makeLabelSprite(node.name, colorHex, cellsCount > 0 ? `${formatNum(cellsCount)} cells` : 'Side (+n)');
+          lbl.position.set(0, Math.min(r * 0.65, 650) + 120, 0);
+          grp.add(lbl);
+        }
+      } else if (info.type === 'stage_bounds') {
+        const b = info.bounds;
+        const sx = Math.max(128, b[3] - b[0]);
+        const sy = Math.max(128, b[4] - b[1]);
+        const sz = Math.max(128, b[5] - b[2]);
+        const cx = (b[0] + b[3]) * 0.5;
+        const cy = (b[1] + b[4]) * 0.5;
+        const cz = (b[2] + b[5]) * 0.5;
+
+        const boxGeo = new THREE.BoxGeometry(sx, sy, sz);
+        const boxEdges = new THREE.LineSegments(
+          new THREE.EdgesGeometry(boxGeo),
+          new THREE.LineBasicMaterial({
+            color: isSelected ? '#ffffff' : '#38bdf8',
+            transparent: true,
+            opacity: isSelected ? 0.95 : 0.45,
+          }),
+        );
+        boxEdges.position.set(cx, cy, cz);
+        grp.add(boxEdges);
+
+        // Floor cell grid lines matching Stage's 2^grid_log2!
+        const gridLines = buildStageGridHelper(b, info.gridLog2, isSelected ? '#93c5fd' : '#0ea5e9');
+        grp.add(gridLines);
+
+        if (toggles.showLabels) {
+          const lbl = makeLabelSprite(
+            `${node.name} (${1 << info.gridLog2}u)`,
+            '#38bdf8',
+            `${formatNum(cellsCount)} buckets`,
+          );
+          lbl.position.set(cx, b[4] + 220, cz);
+          grp.add(lbl);
+        }
+      } else if (info.type === 'quest_marker') {
+        const [cx, cy, cz] = info.center;
+        const r = info.radius || 360;
+        grp.position.set(cx, cy, cz);
+
+        // Semi-transparent outer halo sphere (clickable)
+        const haloGeo = new THREE.SphereGeometry(r, 20, 14);
+        const haloMat = new THREE.MeshPhongMaterial({
+          color,
+          emissive: color,
+          emissiveIntensity: isSelected ? 0.6 : 0.22,
+          transparent: true,
+          opacity: isSelected ? Math.min(0.55, opacity + 0.2) : Math.max(0.14, opacity * 0.78),
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        const halo = new THREE.Mesh(haloGeo, haloMat);
+        halo.renderOrder = isSelected ? 14 : 8;
+        halo.userData.oss2Facet = node;
+        grp.add(halo);
+        st.pickableVolumes.push({ mesh: halo, node, info });
+
+        // Crisp inner octahedron beacon
+        const oct = new THREE.Mesh(
+          new THREE.OctahedronGeometry(Math.max(85, r * 0.32), 0),
+          new THREE.MeshBasicMaterial({
+            color: isSelected ? '#ffffff' : colorHex,
+            wireframe: !info.liveAnchored,
+            transparent: true,
+            opacity: 0.9,
+          }),
+        );
+        oct.renderOrder = 16;
+        grp.add(oct);
+
+        // Ground ring
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(r * 0.85, r, 36),
+          new THREE.MeshBasicMaterial({
+            color: isSelected ? '#ffffff' : colorHex,
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: isSelected ? 0.95 : 0.65,
+            depthWrite: false,
+          }),
+        );
+        ring.rotation.x = -Math.PI / 2;
+        grp.add(ring);
+        if (isSelected) st.pulseMeshes.push(ring);
+
+        if (toggles.showWireframes || isSelected) {
+          const wf = new THREE.LineSegments(
+            new THREE.WireframeGeometry(new THREE.SphereGeometry(r * 1.01, 12, 8)),
+            new THREE.LineBasicMaterial({ color: isSelected ? '#ffffff' : colorHex, transparent: true, opacity: isSelected ? 0.9 : 0.32 }),
+          );
+          grp.add(wf);
+        }
+
+        if (toggles.showLabels) {
+          const sub = cellsCount > 0 ? `${formatNum(cellsCount)} cells · f${node.stats.best_frames}` : `${node.kind} (landmark)`;
+          const lbl = makeLabelSprite(node.name, colorHex, sub);
+          lbl.position.set(0, r + 170, 0);
+          grp.add(lbl);
+        }
+      }
+
+      st.volumesGroup.add(grp);
+    }
+  }, [
+    facetsInLevel,
+    selectedFacetId,
+    toggles.showLens,
+    toggles.showSide,
+    toggles.showQuest,
+    toggles.showStageGrid,
+    toggles.showWireframes,
+    toggles.showLabels,
+    toggles.volumeOpacity,
+  ]);
+
+  // 5. Rebuild Atlas Cells Point Cloud
+  useEffect(() => {
+    const st = threeRef.current;
+    if (!st) return;
+    disposeGroup(st.cellsGroup);
+    st.pointsObj = null;
+    st.pointsCells = [];
+
+    if (!filteredCells.length) return;
+
+    const n = filteredCells.length;
+    const positions = new Float32Array(n * 3);
+    const colors = new Float32Array(n * 3);
+
+    let minF = Infinity;
+    let maxF = -Infinity;
+    let maxV = 1;
+    for (const c of filteredCells) {
+      if (c.frames < minF) minF = c.frames;
+      if (c.frames > maxF) maxF = c.frames;
+      if (c.visits > maxV) maxV = c.visits;
+    }
+    const spanF = Math.max(1, maxF - minF);
+    const logMaxV = Math.log1p(maxV);
+    const tmp = new THREE.Color();
+
+    for (let i = 0; i < n; i++) {
+      const c = filteredCells[i];
+      positions[3 * i] = c.x;
+      positions[3 * i + 1] = c.y + 18;
+      positions[3 * i + 2] = c.z;
+
+      if (toggles.colorBy === 'frames') {
+        tmp.copy(sampleRamp(VIRIDIS, (c.frames - minF) / spanF));
+      } else if (toggles.colorBy === 'stars') {
+        tmp.copy(STAR_PALETTE[Math.min(STAR_PALETTE.length - 1, Math.max(0, c.stars || 0))]);
+      } else if (toggles.colorBy === 'visits') {
+        if (c.visits <= 0) tmp.copy(GREY);
+        else tmp.copy(sampleRamp(VIRIDIS, Math.log1p(c.visits) / Math.max(1e-5, logMaxV)));
+      } else if (toggles.colorBy === 'red_coins') {
+        const rc = Math.min(8, Math.max(0, c.red_coins || 0));
+        tmp.copy(REDCOIN_RAMP[rc]);
+      } else {
+        // Group / Stage
+        const sName = (c.stage_id != null && stageNameById.get(c.stage_id)) || `Stage_${c.stage_id ?? 0}`;
+        tmp.set(nameColor(sName));
+      }
+
+      if (c.busy) {
+        tmp.lerp(new THREE.Color('#e2e8f0'), 0.25);
+      }
+      colors[3 * i] = tmp.r;
+      colors[3 * i + 1] = tmp.g;
+      colors[3 * i + 2] = tmp.b;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const mat = new THREE.PointsMaterial({
+      size: n > 5000 ? 110 : 145,
+      sizeAttenuation: true,
+      vertexColors: true,
+      map: st.pointTex,
+      alphaTest: 0.12,
+      transparent: true,
+      opacity: 0.92,
+    });
+    const pts = new THREE.Points(geo, mat);
+    pts.renderOrder = 4;
+    st.cellsGroup.add(pts);
+    st.pointsObj = pts;
+    st.pointsCells = filteredCells;
+  }, [filteredCells, toggles.colorBy, stageNameById]);
+
+  // 6. Rebuild Best Progress Lineage Path
+  useEffect(() => {
+    const st = threeRef.current;
+    if (!st) return;
+    disposeGroup(st.lineageGroup);
+    st.lineMats = [];
+
+    if (!toggles.showLineage || !lineage || lineage.length < 2) return;
+
+    const coords = [];
+    const cols = [];
+    const cStart = new THREE.Color('#22d3ee');
+    const cEnd = new THREE.Color('#facc15');
+    const tmp = new THREE.Color();
+
+    for (let i = 0; i < lineage.length; i++) {
+      const p = lineage[i];
+      coords.push(p.x, p.y + 42, p.z);
+      tmp.copy(cStart).lerp(cEnd, i / Math.max(1, lineage.length - 1));
+      cols.push(tmp.r, tmp.g, tmp.b);
+    }
+
+    const lg = new LineGeometry();
+    lg.setPositions(coords);
+    lg.setColors(cols);
+    const el = hostRef.current;
+    const lm = new LineMaterial({
+      vertexColors: true,
+      linewidth: 4.5,
+      resolution: new THREE.Vector2(el?.clientWidth || 1000, el?.clientHeight || 700),
+      transparent: true,
+      opacity: 0.95,
+    });
+    st.lineMats.push(lm);
+    const line = new Line2(lg, lm);
+    line.renderOrder = 18;
+    st.lineageGroup.add(line);
+
+    // Start & end spheres
+    const first = lineage[0];
+    const last = lineage[lineage.length - 1];
+    const sMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(72, 14, 12),
+      new THREE.MeshBasicMaterial({ color: '#22d3ee', depthTest: false }),
+    );
+    sMesh.position.set(first.x, first.y + 42, first.z);
+    sMesh.renderOrder = 19;
+
+    const eMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(95, 16, 12),
+      new THREE.MeshBasicMaterial({ color: '#facc15', depthTest: false }),
+    );
+    eMesh.position.set(last.x, last.y + 42, last.z);
+    eMesh.renderOrder = 19;
+    st.lineageGroup.add(sMesh, eMesh);
+  }, [lineage, toggles.showLineage]);
+
+  // 7. Rebuild Selected Cell Highlight & Parent Chain
+  useEffect(() => {
+    const st = threeRef.current;
+    if (!st) return;
+    disposeGroup(st.selectionGroup);
+    if (!selectedCell) return;
+
+    const marker = new THREE.Mesh(
+      new THREE.SphereGeometry(110, 18, 14),
+      new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false }),
+    );
+    marker.position.set(selectedCell.x, selectedCell.y + 25, selectedCell.z);
+    marker.renderOrder = 25;
+    st.selectionGroup.add(marker);
+
+    const halo = new THREE.Mesh(
+      new THREE.RingGeometry(150, 210, 32),
+      new THREE.MeshBasicMaterial({ color: '#38bdf8', side: THREE.DoubleSide, depthTest: false }),
+    );
+    halo.rotation.x = -Math.PI / 2;
+    halo.position.set(selectedCell.x, selectedCell.y + 25, selectedCell.z);
+    halo.renderOrder = 24;
+    st.selectionGroup.add(halo);
+
+    // Walk parent chain within loaded cells
+    const chainPts = [];
+    let cur = selectedCell;
+    const seen = new Set();
+    while (cur && !seen.has(cur.id) && chainPts.length < 400) {
+      seen.add(cur.id);
+      chainPts.push(new THREE.Vector3(cur.x, cur.y + 36, cur.z));
+      cur = cellById.get(cur.parent);
+    }
+    if (chainPts.length >= 2) {
+      const geo = new THREE.BufferGeometry().setFromPoints(chainPts);
+      const ln = new THREE.Line(
+        geo,
+        new THREE.LineBasicMaterial({ color: '#f472b6', transparent: true, opacity: 0.95, depthTest: false }),
+      );
+      ln.renderOrder = 23;
+      st.selectionGroup.add(ln);
+    }
+  }, [selectedCell, cellById]);
+
+  // 8. Handle Focus Camera requests (e.g. "Jump to 3D Volume" from Atlas Explorer)
+  useEffect(() => {
+    const st = threeRef.current;
+    if (!st || !focusRequest?.center) return;
+    st.focusPoint(focusRequest.center, focusRequest.radius || 900);
+  }, [focusRequest]);
+
+  // 9. Handle explicit Fit View trigger
+  useEffect(() => {
+    const st = threeRef.current;
+    if (!st || !fitSeq) return;
+    const box = new THREE.Box3();
+    if (st.geomMesh && st.geomMesh.visible) box.expandByObject(st.geomMesh);
+    if (st.pointsObj) box.expandByObject(st.pointsObj);
+    if (box.isEmpty() && st.volumesGroup.children.length) box.expandByObject(st.volumesGroup);
+    if (!box.isEmpty()) st.fitCamera(box);
+  }, [fitSeq]);
+
+  return (
+    <div className="oss2-viewport">
+      <div className="oss2-canvas-host" ref={hostRef} />
+
+      <div className="oss2-hud-top">
+        <div className="oss2-hud-chip">
+          <b>{formatLevelArea(level, area)}</b>
+          <span className="oss2-muted">·</span>
+          <span>{formatNum(filteredCells.length)} cells shown</span>
+          <span className="oss2-muted">·</span>
+          <span>{facetsInLevel?.length || 0} facets</span>
+          {geomStatus === 'loading' && <span className="oss2-pill dim">Loading ROM mesh…</span>}
+          {geomStatus === 'none' && <span className="oss2-pill dim">No collision table</span>}
+          {geomStatus === 'err' && <span className="oss2-pill dim">ROM mesh unavailable</span>}
+        </div>
+        <div className="oss2-hud-chip">
+          <span className="oss2-muted">Click any 3D volume or cell to inspect · Drag to orbit · Scroll to zoom</span>
+        </div>
+      </div>
+
+      <div className="oss2-hud-bottom">
+        <div className="oss2-hud-chip">
+          <span className="oss2-swatch" style={{ background: '#34d399' }} /> Lens
+          <span className="oss2-swatch" style={{ background: '#fbbf24' }} /> Side (+n green)
+          <span className="oss2-swatch" style={{ background: '#fb7185' }} /> Quest/Boss
+          <span className="oss2-swatch" style={{ background: '#facc15' }} /> StarCollect
+          <span className="oss2-swatch" style={{ background: '#38bdf8' }} /> Stage Grid
+        </div>
+        <div className="oss2-hud-chip">
+          <span className="oss2-muted">Color:</span>
+          <b>
+            {{
+              frames: 'Frame (Viridis)',
+              stars: 'Stars',
+              visits: 'Visits (log)',
+              stage: 'Stage / Group',
+              red_coins: 'Red Coins (0→8)',
+            }[toggles.colorBy]}
+          </b>
+        </div>
+      </div>
+
+      {hoverInfo && (
+        <div
+          className="oss2-tooltip"
+          style={{
+            left: Math.min((hostRef.current?.clientWidth || 800) - 240, hoverInfo.x + 14),
+            top: Math.max(12, hoverInfo.y - 12),
+          }}
+        >
+          {hoverInfo.type === 'facet' ? (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3 }}>
+                <span
+                  className="oss2-kind-badge"
+                  style={{
+                    color: kindColor(hoverInfo.node.kind),
+                    borderColor: kindColor(hoverInfo.node.kind),
+                  }}
+                >
+                  {hoverInfo.node.kind}
+                </span>
+                <b>{hoverInfo.node.name}</b>
+              </div>
+              <div className="oss2-muted">
+                Cells: <b style={{ color: '#e2e8f0' }}>{formatNum(hoverInfo.node.stats?.cells || 0)}</b>
+                {hoverInfo.node.stats?.best_frames != null && (
+                  <> · Best: <b style={{ color: '#fde047' }}>f{hoverInfo.node.stats.best_frames}</b> ({formatClock(hoverInfo.node.stats.best_frames)})</>
+                )}
+              </div>
+              <div className="oss2-muted" style={{ fontSize: 10, marginTop: 2 }}>Click to inspect volume</div>
+            </>
+          ) : (
+            <>
+              <div><b>Cell #{hoverInfo.cell.id}</b> · f{hoverInfo.cell.frames} ({formatClock(hoverInfo.cell.frames)})</div>
+              <div className="oss2-muted">
+                ★{hoverInfo.cell.stars} · 🔑{hoverInfo.cell.keys}
+                {hoverInfo.cell.red_coins > 0 && ` · 🔴${hoverInfo.cell.red_coins}`}
+                {' '}· ({Math.round(hoverInfo.cell.x)}, {Math.round(hoverInfo.cell.y)}, {Math.round(hoverInfo.cell.z)})
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

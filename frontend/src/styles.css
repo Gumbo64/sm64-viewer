@@ -402,3 +402,160 @@ button.toggle:focus-visible {
   display: flex;
   gap: 0.5rem;
 }
+
+/* Star board (an index.json entry's `stars`): which stars a run has and which are left. */
+.star-board {
+  margin: 0.4rem 0 0.6rem;
+  padding: 0.5rem 0.7rem;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.star-board-head {
+  font-size: 0.95rem;
+  margin-bottom: 0.4rem;
+}
+.star-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15.5rem, 1fr));
+  gap: 0.15rem 1.2rem;
+}
+.star-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.star-course {
+  width: 3.4rem;
+  flex: none;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.star-cells {
+  display: flex;
+  gap: 0.05rem;
+}
+.star-cell {
+  background: none;
+  border: none;
+  padding: 0 0.1rem;
+  font-size: 1.05rem;
+  line-height: 1.3;
+  color: #5d667d;
+  cursor: default;
+}
+.star-cell.got {
+  color: var(--accent);
+}
+/* While the star chart is hovered: a star the run has, but only later than the hovered point. */
+.star-cell.later {
+  color: var(--accent);
+  opacity: 0.35;
+}
+.star-cell.playable {
+  cursor: pointer;
+}
+.star-cell.playable:hover,
+.star-cell.playable:focus-visible {
+  color: #fff;
+  outline: none;
+}
+.star-cell:disabled {
+  opacity: 1;
+}
+.star-count {
+  margin-left: auto;
+}
+.star-switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.2rem;
+  margin: 0.5rem 0 0;
+}
+.star-switches .got {
+  color: var(--ok);
+}
+
+/* Star chart (an index.json entry's `progress`): stars by samples searched, live. */
+.star-chart {
+  position: relative;
+  margin: 0.4rem 0 0.4rem;
+  padding: 0.5rem 0.7rem 0.3rem;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.star-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem 1rem;
+  margin-bottom: 0.2rem;
+}
+.star-chart svg {
+  display: block;
+  overflow: visible;
+}
+.sc-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+.sc-tick {
+  fill: var(--muted);
+  font-size: 11px;
+}
+.sc-line {
+  fill: none;
+  stroke: #c98500;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.sc-event line {
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+.sc-event text {
+  fill: var(--text);
+  font-size: 11px;
+}
+.sc-event.key line {
+  stroke: #d55181;
+}
+.sc-event.switch line {
+  stroke: #3987e5;
+}
+.sc-hover line {
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+.sc-hover circle {
+  fill: #c98500;
+  stroke: var(--panel-2);
+  stroke-width: 2;
+}
+.sc-tip {
+  position: absolute;
+  pointer-events: none;
+  min-width: 170px;
+  padding: 0.35rem 0.55rem;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  line-height: 1.45;
+}
+.star-chart .live {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--muted);
+}
+.star-chart .live .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border);
+}
+.star-chart .live .dot.on {
+  background: var(--ok);
+}

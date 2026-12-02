@@ -1,0 +1,38 @@
+/* The agent-route session page: commit tree left, map in the middle, queue and events right. */
+.oss-app.ar-app { grid-template-columns: 380px 1fr 380px; }
+.oss-app .ar-main .view { bottom: 0; }
+.oss-app .ar-main .scale { bottom: 10px; }
+.oss-app .ar-main .routes-bar.ar-sel { bottom: 0; height: auto; min-height: 36px; padding: 6px 10px; display: block; font-size: 12px; z-index: 2; }
+.oss-app .ar-main:has(.ar-sel) .scale { bottom: 52px; }
+.oss-app .ar-main .overlay { z-index: 2; }
+.oss-app .ar-legend { background: rgba(14,16,21,.7); padding: 3px 8px; border-radius: 5px; color: var(--muted); font-size: 11px; }
+.oss-app .ar-kinds { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 8px; font-size: 12px; color: var(--muted); }
+.oss-app .ar-kinds label { cursor: pointer; display: inline-flex; align-items: center; gap: 3px; }
+.oss-app .ar-commit { padding: 4px 6px; margin-bottom: 2px; border-radius: 5px; cursor: pointer; border-left: 2px solid var(--border); }
+.oss-app .ar-commit:hover { background: var(--panel2); }
+.oss-app .ar-commit.onpath { border-left-color: var(--accent); }
+.oss-app .ar-commit.sel { background: var(--panel2); outline: 1px solid var(--accent); }
+.oss-app .ar-row { display: flex; align-items: baseline; gap: 6px; }
+.oss-app .ar-row .r { margin-left: auto; white-space: nowrap; }
+.oss-app .ar-kind { font-size: 11px; }
+.oss-app .ar-head { font-size: 10px; background: var(--accent); color: #0e1015; border-radius: 3px; padding: 0 4px; font-weight: 700; }
+.oss-app .ar-label { font-size: 12px; overflow-wrap: anywhere; }
+.oss-app .ar-note { font-size: 12px; color: var(--muted); font-style: italic; overflow-wrap: anywhere; }
+.oss-app .ar-actions { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.oss-app .ar-actions .muted { flex: 1; }
+.oss-app .ar-queue > div { padding: 3px 4px; font-size: 12px; overflow-wrap: anywhere; }
+.oss-app .ar-queue > div.front { background: var(--panel2); box-shadow: inset 2px 0 0 var(--accent); }
+.oss-app .ar-queue > div.scrapped { opacity: .6; }
+.oss-app .ar-events .ar-ev { padding: 3px 4px; font-size: 12px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.oss-app .ar-ev.ok .ar-ev-text, .oss-app .ar-ev.ok b { color: var(--ok); }
+.oss-app .ar-ev.bad b { color: var(--bad); }
+.oss-app .ar-ev.warn b { color: #f59e0b; }
+.oss-app .ar-ev.acc b { color: var(--link); }
+.oss-app .ar-ev.muted { opacity: .65; }
+.oss-app .ar-ev-text { color: var(--muted); }
+.oss-app .ar-note-ev { margin: 6px 0; padding: 8px 10px; background: var(--panel2); border-left: 3px solid var(--accent); border-radius: 4px; }
+.oss-app .ar-note-text { font-size: 13px; white-space: pre-wrap; margin-top: 2px; }
+@media (max-width: 1100px) {
+.oss-app.ar-app { grid-template-columns: 1fr; grid-template-rows: auto auto 70vh auto; height: auto; }
+.oss-app .ar-main { height: 70vh; }
+}

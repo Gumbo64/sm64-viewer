@@ -4,7 +4,10 @@ import ReplayPicker from './components/ReplayPicker';
 import { Viewer, parseReplay } from 'sm64-binds-frontend/replay';
 import TreeView from './components/TreeView';
 import OssView from './oss/OssView';
+import Oss2View from './oss2/Oss2View';
 import RoutesView from './routes/RoutesView';
+import ArView from './ar/ArView';
+import EvoView from './evo/EvoView';
 import { savePending, takePending } from './lib/pending';
 import { regionsFor } from './lib/regions';
 
@@ -19,7 +22,7 @@ function setQuery(params) {
   url.search = '';
   // An empty ?tree= or ?oss= still opens that view (its run list).
   for (const [k, v] of Object.entries(params))
-    if (v !== undefined && v !== null && (v !== '' || k === 'tree' || k === 'oss' || k === 'routes')) url.searchParams.set(k, v);
+    if (v !== undefined && v !== null && (v !== '' || k === 'tree' || k === 'oss' || k === 'oss2' || k === 'routes' || k === 'ar' || k === 'evo')) url.searchParams.set(k, v);
   window.history.replaceState(null, '', url);
 }
 
@@ -43,16 +46,42 @@ function Main() {
     const q = new URLSearchParams(window.location.search);
     return q.has('oss') && !q.get('m64') ? { run: q.get('oss'), q: q.get('q') ?? '', zone: q.get('zone') ?? undefined, node: q.get('node') ?? undefined } : null;
   });
+  // ?oss2[=run]&page=explorer&level=L&area=A&facet=ID shows the OSS2 Atlas-Directive Live Visualizer.
+  const [oss2, setOss2] = useState(() => {
+    const q = new URLSearchParams(window.location.search);
+    return q.has('oss2') && !q.get('m64')
+      ? {
+          run: q.get('oss2') && q.get('oss2') !== '1' ? q.get('oss2') : '',
+          page: q.get('page') ?? undefined,
+          level: q.get('level') ?? undefined,
+          area: q.get('area') ?? undefined,
+          facet: q.get('facet') ?? undefined,
+        }
+      : null;
+  });
   // ?routes[=run]&leg= shows objective-rrt-v2's landmark-route runs (back=routes).
   const [routes, setRoutes] = useState(() => {
     const q = new URLSearchParams(window.location.search);
     return q.has('routes') && !q.get('m64') ? { run: q.get('routes'), leg: q.get('leg') ?? undefined } : null;
   });
+  // ?ar[=session] shows the agent route sessions (`ar`), live (back=ar).
+  const [ar, setAr] = useState(() => {
+    const q = new URLSearchParams(window.location.search);
+    return q.has('ar') && !q.get('m64') ? { session: q.get('ar') ?? '' } : null;
+  });
+  // ?evo[=task]&sid= shows interactive 3D SM64 model evolution & live scattershot sampling (back=evo).
+  const [evo, setEvo] = useState(() => {
+    const q = new URLSearchParams(window.location.search);
+    return q.has('evo') && !q.get('m64') ? { task: q.get('evo') ?? '', sid: q.get('sid') || undefined } : null;
+  });
   const [backTo, setBackTo] = useState(() => {
     const q = new URLSearchParams(window.location.search);
     if (q.get('back') === 'tree') return { back: 'tree', ...treeUrl(treeParams(q)) };
+    if (q.get('back') === 'ar') return { back: 'ar', ar: q.get('ar') ?? '' };
+    if (q.get('back') === 'evo') return { back: 'evo', evo: q.get('evo') ?? '', sid: q.get('sid') || undefined };
     if (q.get('back') === 'routes') return { back: 'routes', routes: q.get('routes') ?? '', leg: q.get('leg') ?? undefined };
     if (q.get('back') === 'oss') return { back: 'oss', oss: q.get('oss') ?? '', q: q.get('q') ?? undefined, zone: q.get('zone') ?? undefined, node: q.get('node') ?? undefined };
+    if (q.get('back') === 'oss2') return { back: 'oss2', oss2: q.get('oss2') || '1', page: q.get('page') ?? undefined, level: q.get('level') ?? undefined, area: q.get('area') ?? undefined, facet: q.get('facet') ?? undefined };
     return null;
   });
 
@@ -91,7 +120,7 @@ function Main() {
         }
       } else {
         const q = new URLSearchParams(window.location.search);
-        if (q.get('m64')) await loadUrl(q.get('m64'), Number(q.get('start')) || 0);
+        if (q.get('m64')) await loadUrl(q.get('m64'), Number(q.get('start')) || 0, q.get('title') || undefined);
       }
       setBooting(false);
     })();
@@ -136,12 +165,57 @@ function Main() {
     setOss({ run: '', q: '' });
   };
 
+  const openOss2 = () => {
+    setQuery({ oss2: '1' });
+    setOss2({ run: '' });
+  };
+
   const openRoutes = () => {
     setQuery({ routes: '' });
     setRoutes({ run: '' });
   };
 
+  const openAr = () => {
+    setQuery({ ar: '' });
+    setAr({ session: '' });
+  };
+
+  const openEvo = () => {
+    setQuery({ evo: '' });
+    setEvo({ task: '' });
+  };
+
   if (booting) return null;
+  if (evo && !replay)
+    return (
+      <EvoView
+        state={evo}
+        onState={(s) => {
+          setEvo(s);
+          setQuery({ evo: s.task ?? '', sid: s.sid || undefined });
+        }}
+        onPlay={({ url, start, title, state }) => loadUrl(url, start, title, { back: 'evo', evo: state?.task ?? '', sid: state?.sid || undefined })}
+        onBack={() => {
+          setQuery({});
+          window.location.reload();
+        }}
+      />
+    );
+  if (ar && !replay)
+    return (
+      <ArView
+        state={ar}
+        onState={(s) => {
+          setAr(s);
+          setQuery({ ar: s.session ?? '' });
+        }}
+        onPlay={({ url, start, title, state }) => loadUrl(url, start, title, { back: 'ar', ar: state.session })}
+        onBack={() => {
+          setQuery({});
+          window.location.reload();
+        }}
+      />
+    );
   if (routes && !replay)
     return (
       <RoutesView
@@ -169,6 +243,27 @@ function Main() {
         }}
       />
     );
+  if (oss2 && !replay)
+    return (
+      <Oss2View
+        state={oss2}
+        onState={(s) => setQuery({ oss2: s.run || '1', page: s.page, level: s.level, area: s.area, facet: s.facet })}
+        onPlay={({ url, start, title, state }) =>
+          loadUrl(url, start, title, {
+            back: 'oss2',
+            oss2: state?.run || '1',
+            page: state?.page,
+            level: state?.level,
+            area: state?.area,
+            facet: state?.facet,
+          })
+        }
+        onBack={() => {
+          setQuery({});
+          window.location.reload();
+        }}
+      />
+    );
   if (oss && !replay)
     return (
       <OssView
@@ -181,11 +276,53 @@ function Main() {
         }}
       />
     );
-  if (!replay) return <ReplayPicker onFile={loadFile} onUrl={loadUrl} onTree={openTree} onOss={openOss} onRoutes={openRoutes} error={error} />;
-  return <Viewer replay={replay} initial={initial} onRewind={rewind} onClose={close} backLabel={backTo ? ({ oss: '← Cells', routes: '← Route' }[backTo.back] ?? '← Tree') : '← Replays'} />;
+  if (!replay) return <ReplayPicker onFile={loadFile} onUrl={loadUrl} onTree={openTree} onOss={openOss} onOss2={openOss2} onRoutes={openRoutes} onAr={openAr} onEvo={openEvo} error={error} />;
+  return (
+    <Viewer
+      replay={replay}
+      initial={initial}
+      onRewind={rewind}
+      onClose={close}
+      playerOptions={backTo?.back === 'evo' ? { headless: false } : undefined}
+      backLabel={backTo ? ({ oss: '← Cells', oss2: '← Atlas', routes: '← Route', ar: '← Session', evo: '← Evolution' }[backTo.back] ?? '← Tree') : '← Replays'}
+    />
+  );
 }
 
 export default function App() {
+  const q = new URLSearchParams(window.location.search);
+  if (q.has('oss2') && !q.get('m64')) {
+    return (
+      <Oss2View
+        state={{
+          run: q.get('oss2') && q.get('oss2') !== '1' ? q.get('oss2') : '',
+          page: q.get('page') ?? undefined,
+          level: q.get('level') ?? undefined,
+          area: q.get('area') ?? undefined,
+          facet: q.get('facet') ?? undefined,
+        }}
+        onState={(s) => setQuery({ oss2: s.run || '1', page: s.page, level: s.level, area: s.area, facet: s.facet })}
+        onPlay={({ url, start, title, state }) => {
+          const dest = new URL(window.location.href);
+          dest.search = '';
+          dest.searchParams.set('m64', url);
+          if (start > 0) dest.searchParams.set('start', String(start));
+          if (title) dest.searchParams.set('title', title);
+          dest.searchParams.set('back', 'oss2');
+          dest.searchParams.set('oss2', state?.run || '1');
+          if (state?.page) dest.searchParams.set('page', state.page);
+          if (state?.level != null) dest.searchParams.set('level', String(state.level));
+          if (state?.area != null) dest.searchParams.set('area', String(state.area));
+          if (state?.facet != null) dest.searchParams.set('facet', String(state.facet));
+          window.location.href = dest.toString();
+        }}
+        onBack={() => {
+          setQuery({});
+          window.location.reload();
+        }}
+      />
+    );
+  }
   return (
     <RomGate>
       <Main />
