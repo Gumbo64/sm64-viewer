@@ -236,28 +236,34 @@ export default function Oss2AtlasExplorer({
 
   const expandAll = () => setCollapsedIds(new Set());
 
-  const onWheel = (ev) => {
-    ev.preventDefault();
+  // Non-passive native wheel listener so zooming never triggers browser scroll warnings.
+  useEffect(() => {
     const el = canvasRef.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const mx = ev.clientX - rect.left;
-    const my = ev.clientY - rect.top;
-    const factor = ev.deltaY < 0 ? 1.12 : 0.89;
-    setCam((c) => {
-      const ns = Math.max(0.14, Math.min(2.2, c.s * factor));
-      const ratio = ns / c.s;
-      return {
-        x: mx - (mx - c.x) * ratio,
-        y: my - (my - c.y) * ratio,
-        s: ns,
-      };
-    });
-  };
+    const onWheel = (ev) => {
+      ev.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const mx = ev.clientX - rect.left;
+      const my = ev.clientY - rect.top;
+      const factor = ev.deltaY < 0 ? 1.12 : 0.89;
+      setCam((c) => {
+        const ns = Math.max(0.14, Math.min(2.2, c.s * factor));
+        const ratio = ns / c.s;
+        return {
+          x: mx - (mx - c.x) * ratio,
+          y: my - (my - c.y) * ratio,
+          s: ns,
+        };
+      });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
 
   const onMouseDown = (ev) => {
-    if (ev.button !== 0) return;
-    if (ev.target.closest('.oss2-node-card') || ev.target.closest('.oss2-graph-controls')) return;
+    if (ev.button === 1) ev.preventDefault(); // stop browser middle-click autoscroll
+    if (ev.button !== 0 && ev.button !== 1) return;
+    if (ev.button === 0 && (ev.target.closest('.oss2-node-card') || ev.target.closest('.oss2-graph-controls'))) return;
     setDragging(true);
     dragStartRef.current = { x: ev.clientX, y: ev.clientY, cx: cam.x, cy: cam.y };
   };
@@ -346,7 +352,6 @@ export default function Oss2AtlasExplorer({
         <div
           ref={canvasRef}
           className={`oss2-graph-canvas${dragging ? ' dragging' : ''}`}
-          onWheel={onWheel}
           onMouseDown={onMouseDown}
           onMouseMove={onMouseMove}
           onMouseUp={onMouseUp}

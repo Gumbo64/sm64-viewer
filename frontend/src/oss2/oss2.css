@@ -477,6 +477,18 @@
   height: 100%;
 }
 
+.oss2-nogl {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
+  color: #94a3b8;
+  font-size: 13px;
+  text-align: center;
+}
+
 .oss2-hud-top {
   position: absolute;
   top: 10px;
@@ -503,6 +515,16 @@
   color: #e2e8f0;
 }
 
+.oss2-hud-tools {
+  padding: 4px 6px;
+  gap: 6px;
+}
+
+.oss2-hud-btn {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+
 .oss2-hud-bottom {
   position: absolute;
   bottom: 10px;
@@ -511,8 +533,13 @@
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
+  flex-wrap: wrap;
   pointer-events: none;
   gap: 8px;
+}
+
+.oss2-hud-hint {
+  font-size: 11px;
 }
 
 .oss2-tooltip {

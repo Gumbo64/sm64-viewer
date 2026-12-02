@@ -87,7 +87,26 @@ function buildLevelMesh(d) {
   });
   const mesh = new THREE.Mesh(g, mat);
   mesh.renderOrder = -2;
-  return mesh;
+  const group = new THREE.Group();
+  group.add(mesh);
+  for (const [x1, z1, x2, z2, y] of d.water ?? []) {
+    const water = new THREE.Mesh(
+      new THREE.PlaneGeometry(Math.abs(x2 - x1), Math.abs(z2 - z1)),
+      new THREE.MeshBasicMaterial({
+        color: 0x3d8bd9,
+        transparent: true,
+        opacity: 0.25,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    water.rotation.x = -Math.PI / 2;
+    water.position.set((x1 + x2) / 2, y, (z1 + z2) / 2);
+    group.add(water);
+  }
+  group.renderOrder = -2;
+  group.userData.surfaceMesh = mesh;
+  return group;
 }
 
 function disposeGroup(group) {
@@ -177,19 +196,21 @@ function buildStageGridHelper(bounds, gridLog2, colorHex) {
   const gx1 = Math.ceil(x1 / step) * step;
   const gz0 = Math.floor(z0 / step) * step;
   const gz1 = Math.ceil(z1 / step) * step;
-  // Cap line count to avoid massive geometry on huge spans
+  // Cap line count to avoid massive geometry on huge spans while keeping square cells
   const nx = Math.max(1, Math.round((gx1 - gx0) / step));
   const nz = Math.max(1, Math.round((gz1 - gz0) / step));
-  const strideX = Math.max(1, Math.ceil(nx / 48));
-  const strideZ = Math.max(1, Math.ceil(nz / 48));
+  const stride = Math.max(1, Math.ceil(Math.max(nx, nz) / 48));
+  const stepStride = step * stride;
   const pts = [];
   const y = y0 - 8;
-  for (let x = gx0; x <= gx1; x += step * strideX) {
+  for (let x = gx0; x < gx1; x += stepStride) {
     pts.push(x, y, gz0, x, y, gz1);
   }
-  for (let z = gz0; z <= gz1; z += step * strideZ) {
+  pts.push(gx1, y, gz0, gx1, y, gz1);
+  for (let z = gz0; z < gz1; z += stepStride) {
     pts.push(gx0, y, z, gx1, y, z);
   }
+  pts.push(gx0, y, gz1, gx1, y, gz1);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
   return new THREE.LineSegments(
@@ -205,23 +226,29 @@ export default function Oss2Map3D({
   lineage,
   facetsInLevel,
   toggles,
+  geomMode = 'solid',
+  onCycleGeom,
+  onFit,
   selectedFacetId,
   selectedCell,
   onSelectFacet,
   onSelectCell,
-  focusRequest, // { id, center, radius, seq }
+  focusRequest, // { id, center, radius, seq, level?, area? }
   fitSeq,
   stageNameById,
 }) {
   const hostRef = useRef(null);
   const threeRef = useRef(null);
   const [geomStatus, setGeomStatus] = useState('idle'); // idle | loading | ready | none | err
+  const [noGl, setNoGl] = useState(false);
   const [hoverInfo, setHoverInfo] = useState(null);
 
   const onSelectFacetRef = useRef(onSelectFacet);
   onSelectFacetRef.current = onSelectFacet;
   const onSelectCellRef = useRef(onSelectCell);
   onSelectCellRef.current = onSelectCell;
+  const levelKeyRef = useRef(`${level}:${area || 1}`);
+  levelKeyRef.current = `${level}:${area || 1}`;
 
   // Filtered cells according to toggles
   const filteredCells = useMemo(() => {
@@ -247,10 +274,17 @@ export default function Oss2Map3D({
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#070a10');
 
-    const camera = new THREE.PerspectiveCamera(48, el.clientWidth / Math.max(1, el.clientHeight), 20, 120000);
+    const camera = new THREE.PerspectiveCamera(50, el.clientWidth / Math.max(1, el.clientHeight), 1, 1e6);
     camera.position.set(0, 4800, 6800);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    } catch {
+      // No WebGL: the panels still work; the 3D view says why it's empty (as in the other SM64 views).
+      setNoGl(true);
+      renderer = { domElement: document.createElement('canvas'), setSize() {}, setPixelRatio() {}, render() {}, dispose() {} };
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(el.clientWidth, el.clientHeight);
     el.innerHTML = '';
@@ -258,9 +292,18 @@ export default function Oss2Map3D({
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
-    controls.dampingFactor = 0.08;
-    controls.maxDistance = 55000;
-    controls.minDistance = 120;
+    // Match the other SM64 3D views (tree, scattershot, routes, agent routes):
+    // left drag pans in the screen plane, middle drag pans across the ground,
+    // right drag orbits, wheel zooms; a left click without dragging selects.
+    controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
+    const onDownCapture = (e) => {
+      controls.screenSpacePanning = e.button === 0;
+    };
+    const noAutoscroll = (e) => {
+      if (e.button === 1) e.preventDefault();
+    };
+    renderer.domElement.addEventListener('pointerdown', onDownCapture, true);
+    renderer.domElement.addEventListener('mousedown', noAutoscroll);
 
     scene.add(new THREE.AmbientLight(0xffffff, 0.72));
     const dl1 = new THREE.DirectionalLight(0xffffff, 0.72);
@@ -294,6 +337,7 @@ export default function Oss2Map3D({
       selectionGroup,
       pointTex,
       geomMesh: null,
+      focusedForLevel: null,
       pickableVolumes: [], // [{ mesh, node, info }]
       pointsObj: null,
       pointsCells: [],
@@ -303,16 +347,23 @@ export default function Oss2Map3D({
         if (!box || box.isEmpty()) return;
         const c = box.getCenter(new THREE.Vector3());
         const sz = box.getSize(new THREE.Vector3());
-        const span = Math.max(1800, sz.length());
+        const r = Math.max(500, sz.x, sz.y, sz.z);
         controls.target.copy(c);
-        camera.position.set(c.x + span * 0.52, c.y + span * 0.56, c.z + span * 0.58);
+        camera.position.set(c.x, c.y + r * 0.8, c.z + r * 0.9);
+        camera.near = r / 1000;
+        camera.far = r * 50;
+        camera.updateProjectionMatrix();
         controls.update();
+        raycaster.params.Points.threshold = Math.max(30, r / 150);
       },
       focusPoint(center, radius = 900) {
         const c = new THREE.Vector3(center[0], center[1], center[2]);
-        const dist = Math.max(1100, Math.min(8500, radius * 2.8));
+        const r = Math.max(600, Math.min(6000, radius * 2.2));
         controls.target.copy(c);
-        camera.position.set(c.x + dist * 0.62, c.y + dist * 0.52, c.z + dist * 0.62);
+        camera.position.set(c.x, c.y + r * 0.8, c.z + r * 0.9);
+        camera.near = Math.max(1, r / 1000);
+        camera.far = Math.max(1e5, r * 50);
+        camera.updateProjectionMatrix();
         controls.update();
       },
     };
@@ -327,11 +378,17 @@ export default function Oss2Map3D({
     };
 
     const onPointerDown = (ev) => {
-      if (ev.button !== 0) return;
-      downXY = [ev.clientX, ev.clientY];
+      if (ev.button === 0) downXY = [ev.clientX, ev.clientY];
+      renderer.domElement.style.cursor = 'grabbing';
+      setHoverInfo(null);
     };
 
     const onPointerMove = (ev) => {
+      if (ev.buttons) {
+        renderer.domElement.style.cursor = 'grabbing';
+        setHoverInfo(null);
+        return;
+      }
       const rect = setNdc(ev);
       raycaster.setFromCamera(ndc, camera);
       const volMeshes = state.pickableVolumes.map((v) => v.mesh);
@@ -374,10 +431,11 @@ export default function Oss2Map3D({
     };
 
     const onPointerUp = (ev) => {
+      if (!ev.buttons) renderer.domElement.style.cursor = 'grab';
       if (ev.button !== 0 || !downXY) return;
       const distSq = (ev.clientX - downXY[0]) ** 2 + (ev.clientY - downXY[1]) ** 2;
       downXY = null;
-      if (distSq > 25) return; // dragged to orbit
+      if (distSq > 16) return; // dragged to pan
 
       setNdc(ev);
       raycaster.setFromCamera(ndc, camera);
@@ -408,9 +466,16 @@ export default function Oss2Map3D({
       }
     };
 
+    const onPointerLeave = () => {
+      renderer.domElement.style.cursor = 'grab';
+      setHoverInfo(null);
+    };
+
+    renderer.domElement.style.cursor = 'grab';
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('pointerleave', onPointerLeave);
 
     const ro = new ResizeObserver(() => {
       const w = el.clientWidth;
@@ -439,9 +504,12 @@ export default function Oss2Map3D({
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
+      renderer.domElement.removeEventListener('pointerdown', onDownCapture, true);
+      renderer.domElement.removeEventListener('mousedown', noAutoscroll);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
       disposeGroup(geomGroup);
       disposeGroup(volumesGroup);
       disposeGroup(cellsGroup);
@@ -459,6 +527,7 @@ export default function Oss2Map3D({
     const st = threeRef.current;
     if (!st || level == null) return;
     let cancelled = false;
+    const key = `${level}:${area || 1}`;
     disposeGroup(st.geomGroup);
     st.geomMesh = null;
     setGeomStatus('loading');
@@ -474,9 +543,11 @@ export default function Oss2Map3D({
         st.geomGroup.add(mesh);
         st.geomMesh = mesh;
         setGeomStatus('ready');
-        // Fit camera to level geometry if no explicit focus is pending
-        const box = new THREE.Box3().setFromObject(mesh);
-        if (!box.isEmpty()) st.fitCamera(box);
+        // Fit camera to level geometry unless an explicit focus already targeted this level
+        if (st.focusedForLevel !== key) {
+          const box = new THREE.Box3().setFromObject(mesh);
+          if (!box.isEmpty()) st.fitCamera(box);
+        }
       })
       .catch(() => {
         if (!cancelled) setGeomStatus('err');
@@ -493,11 +564,14 @@ export default function Oss2Map3D({
     if (!st || !st.geomMesh) return;
     const op = toggles.levelOpacity;
     st.geomMesh.visible = op > 0.01;
-    st.geomMesh.material.transparent = op < 0.99;
-    st.geomMesh.material.opacity = op;
-    st.geomMesh.material.depthWrite = op >= 0.85;
-    st.geomMesh.material.wireframe = Boolean(toggles.levelWireframe);
-    st.geomMesh.material.needsUpdate = true;
+    const mat = st.geomMesh.userData?.surfaceMesh?.material;
+    if (mat) {
+      mat.transparent = op < 0.99;
+      mat.opacity = op;
+      mat.depthWrite = op >= 0.85;
+      mat.wireframe = Boolean(toggles.levelWireframe);
+      mat.needsUpdate = true;
+    }
   }, [toggles.levelOpacity, toggles.levelWireframe, geomStatus]);
 
   // 4. Rebuild semi-transparent 3D Facet Volumes
@@ -976,6 +1050,10 @@ export default function Oss2Map3D({
   useEffect(() => {
     const st = threeRef.current;
     if (!st || !focusRequest?.center) return;
+    st.focusedForLevel =
+      focusRequest.level != null
+        ? `${focusRequest.level}:${focusRequest.area || 1}`
+        : levelKeyRef.current;
     st.focusPoint(focusRequest.center, focusRequest.radius || 900);
   }, [focusRequest]);
 
@@ -983,16 +1061,24 @@ export default function Oss2Map3D({
   useEffect(() => {
     const st = threeRef.current;
     if (!st || !fitSeq) return;
+    st.focusedForLevel = null;
     const box = new THREE.Box3();
     if (st.geomMesh && st.geomMesh.visible) box.expandByObject(st.geomMesh);
     if (st.pointsObj) box.expandByObject(st.pointsObj);
     if (box.isEmpty() && st.volumesGroup.children.length) box.expandByObject(st.volumesGroup);
+    if (box.isEmpty() && st.geomMesh) box.expandByObject(st.geomMesh);
     if (!box.isEmpty()) st.fitCamera(box);
   }, [fitSeq]);
 
   return (
     <div className="oss2-viewport">
-      <div className="oss2-canvas-host" ref={hostRef} />
+      <div className="oss2-canvas-host" ref={hostRef}>
+        {noGl && (
+          <div className="oss2-nogl">
+            This browser has no WebGL, so the 3D view is off. The panels still update.
+          </div>
+        )}
+      </div>
 
       <div className="oss2-hud-top">
         <div className="oss2-hud-chip">
@@ -1005,8 +1091,26 @@ export default function Oss2Map3D({
           {geomStatus === 'none' && <span className="oss2-pill dim">No collision table</span>}
           {geomStatus === 'err' && <span className="oss2-pill dim">ROM mesh unavailable</span>}
         </div>
-        <div className="oss2-hud-chip">
-          <span className="oss2-muted">Click any 3D volume or cell to inspect · Drag to orbit · Scroll to zoom</span>
+        <div className="oss2-hud-chip oss2-hud-tools">
+          {onFit && (
+            <button
+              className="oss2-btn oss2-hud-btn"
+              onClick={onFit}
+              title="Point the camera at the level geometry and cells"
+            >
+              Fit
+            </button>
+          )}
+          {onCycleGeom && (
+            <button
+              className={`oss2-btn oss2-hud-btn${geomMode !== 'off' ? ' active' : ''}`}
+              aria-pressed={geomMode !== 'off'}
+              onClick={onCycleGeom}
+              title="Level collision geometry: solid, see-through, off (remembered per area)"
+            >
+              Geometry: {geomMode === 'ghost' ? 'see-through' : geomMode}
+            </button>
+          )}
         </div>
       </div>
 
@@ -1017,8 +1121,7 @@ export default function Oss2Map3D({
           <span className="oss2-swatch" style={{ background: '#fb7185' }} /> Quest/Boss
           <span className="oss2-swatch" style={{ background: '#facc15' }} /> StarCollect
           <span className="oss2-swatch" style={{ background: '#38bdf8' }} /> Stage Grid
-        </div>
-        <div className="oss2-hud-chip">
+          <span className="oss2-muted">·</span>
           <span className="oss2-muted">Color:</span>
           <b>
             {{
@@ -1029,6 +1132,11 @@ export default function Oss2Map3D({
               red_coins: 'Red Coins (0→8)',
             }[toggles.colorBy]}
           </b>
+        </div>
+        <div className="oss2-hud-chip oss2-hud-hint">
+          <span className="oss2-muted">
+            left drag pan · middle drag ground pan · right drag orbit · wheel zoom · click to inspect
+          </span>
         </div>
       </div>
 

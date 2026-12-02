@@ -17,7 +17,10 @@ import {
 import Oss2Map3D from './Oss2Map3D';
 import Oss2AtlasExplorer from './Oss2AtlasExplorer';
 import FacetReplayButtons from './ReplayButtons';
+import { defaultGeomMode, nextGeomMode, saveGeomMode } from '../oss/geomPrefs';
 import './oss2.css';
+
+const GEOM_OPACITY = { solid: 1, ghost: 0.28, off: 0 };
 
 const DEFAULT_TOGGLES = {
   showLens: true,
@@ -32,7 +35,7 @@ const DEFAULT_TOGGLES = {
   showBusy: true,
   redCoinsOnly: false,
   colorBy: 'frames',
-  levelOpacity: 0.88,
+  levelOpacity: 1,
   levelWireframe: false,
 };
 
@@ -49,7 +52,12 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
   const [levelArea, setLevelArea] = useState(() =>
     state?.level != null ? { level: Number(state.level), area: Number(state.area || 1) } : null,
   );
-  const [toggles, setToggles] = useState(DEFAULT_TOGGLES);
+  const activeZone = ((levelArea?.level ?? 6) << 8) | (levelArea?.area ?? 1);
+  const [geomMode, setGeomMode] = useState(() => defaultGeomMode(activeZone));
+  const [toggles, setToggles] = useState(() => ({
+    ...DEFAULT_TOGGLES,
+    levelOpacity: GEOM_OPACITY[defaultGeomMode(((state?.level != null ? Number(state.level) : 6) << 8) | (state?.area ? Number(state.area) : 1))],
+  }));
 
   const [selectedFacetId, setSelectedFacetId] = useState(
     state?.facet != null ? Number(state.facet) : null,
@@ -70,6 +78,15 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
   });
 
   const userPickedLevelRef = useRef(state?.level != null);
+  const runPickerRef = useRef(null);
+  const runWheelTimerRef = useRef(null);
+
+  // Per-area geometry visibility defaults (shared with tree/cells/routes/ar views).
+  useEffect(() => {
+    const mode = defaultGeomMode(activeZone);
+    setGeomMode(mode);
+    setToggles((prev) => ({ ...prev, levelOpacity: GEOM_OPACITY[mode] }));
+  }, [activeZone]);
 
   // Sync URL query params
   useEffect(() => {
@@ -228,11 +245,44 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
 
   const setToggle = (k, v) => setToggles((prev) => ({ ...prev, [k]: v }));
 
-  const handleSelectRun = (name) => {
+  const cycleGeom = useCallback(() => {
+    setGeomMode((prev) => {
+      const next = nextGeomMode(prev);
+      saveGeomMode(activeZone, next);
+      setToggles((t) => ({ ...t, levelOpacity: GEOM_OPACITY[next] }));
+      return next;
+    });
+  }, [activeZone]);
+
+  const handleLevelOpacity = (op) => {
+    setToggle('levelOpacity', op);
+    setGeomMode(op <= 0.01 ? 'off' : op >= 0.99 ? 'solid' : 'ghost');
+  };
+
+  const handleSelectRun = useCallback((name) => {
     userPickedLevelRef.current = false;
     setSelectedCell(null);
     setSelectedRun(name);
-  };
+  }, []);
+
+  // Mouse wheel over the run dropdown steps through runs (debounced, as in tree & scattershot views).
+  useEffect(() => {
+    const sel = runPickerRef.current;
+    if (!sel) return;
+    const onWheel = (e) => {
+      e.preventDefault();
+      const i = Math.max(0, Math.min(sel.options.length - 1, sel.selectedIndex + Math.sign(e.deltaY)));
+      if (i === sel.selectedIndex) return;
+      sel.selectedIndex = i;
+      clearTimeout(runWheelTimerRef.current);
+      runWheelTimerRef.current = setTimeout(() => handleSelectRun(sel.value), 250);
+    };
+    sel.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      clearTimeout(runWheelTimerRef.current);
+      sel.removeEventListener('wheel', onWheel);
+    };
+  }, [runs, handleSelectRun]);
 
   const handleSelectLevelArea = (level, area) => {
     userPickedLevelRef.current = true;
@@ -259,15 +309,21 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
   };
 
   const handleJumpTo3D = ({ facetId, level, area, center, radius }) => {
+    const nextArea = area ?? 1;
     userPickedLevelRef.current = true;
-    setLevelArea({ level, area: area ?? 1 });
+    setLevelArea({ level, area: nextArea });
     setSelectedFacetId(facetId);
     setInspectorTab('volume');
     setPage('live3d');
     if (center) {
-      setTimeout(() => {
-        setFocusRequest({ id: facetId, center, radius: radius || 900, seq: Date.now() });
-      }, 120);
+      setFocusRequest({
+        id: facetId,
+        center,
+        radius: radius || 900,
+        level,
+        area: nextArea,
+        seq: Date.now(),
+      });
     }
   };
 
@@ -368,10 +424,11 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
         </div>
 
         <select
+          ref={runPickerRef}
           className="oss2-select"
           value={selectedRun}
           onChange={(e) => handleSelectRun(e.target.value)}
-          title="Select an OSS2 search run"
+          title="Select an OSS2 search run (scroll wheel to step through runs)"
         >
           <option value="">(Standalone Atlas — No Run)</option>
           {runs.map((r) => (
@@ -571,7 +628,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                   max={1}
                   step={0.05}
                   value={toggles.levelOpacity}
-                  onChange={(e) => setToggle('levelOpacity', Number(e.target.value))}
+                  onChange={(e) => handleLevelOpacity(Number(e.target.value))}
                 />
                 <span className="oss2-slider-val">{Math.round(toggles.levelOpacity * 100)}%</span>
               </div>
@@ -749,6 +806,9 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
             lineage={runData?.lineage || []}
             facetsInLevel={facetsInLevel}
             toggles={toggles}
+            geomMode={geomMode}
+            onCycleGeom={cycleGeom}
+            onFit={() => setFitSeq((s) => s + 1)}
             selectedFacetId={selectedFacetId}
             selectedCell={selectedCell}
             onSelectFacet={handleSelectFacet}
