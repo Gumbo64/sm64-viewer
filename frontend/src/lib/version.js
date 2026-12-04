@@ -7,7 +7,8 @@
 //   are (US 63 5A 2B FF), sm64-AI-binds' writer has 0x635A2BFF little-endian
 //   (FF 2B 5A 63).
 // - Runs this site serves (the listed replays, trees, cells and routes) were
-//   made on the US ROM.
+//   made on the US ROM unless their .m64 header names
+//   another (the JP WIP runs name the JP ROM).
 // - Anything else (a raw 4-byte-per-frame file, or an .m64 without a ROM in
 //   its header) plays on the version used last.
 // The user can always pick the other version in the player.

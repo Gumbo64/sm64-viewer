@@ -18,7 +18,7 @@
     "mp4-muxer": "^5.2.2",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
-    "sm64-binds-frontend": "file:../../sm64-binds/javascript",
+    "sm64-binds-frontend": "^2.4.0",
     "three": "0.160.0",
     "vite-plugin-wasm": "^3.5.0"
   },

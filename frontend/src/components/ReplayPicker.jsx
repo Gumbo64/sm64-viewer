@@ -24,7 +24,7 @@ function RomStatus() {
           </button>
         ),
       )}
-      <span>· a replay plays on the version its file names (the listed runs on US) and can be switched while it plays.</span>
+      <span>· a replay plays on the version its file names (the JP 120-star and 16-star WIP runs on JP, the other listed runs on US) and can be switched while it plays.</span>
     </p>
     {ask && <RomDialog version={ask} onCancel={() => setAsk(null)} onDone={() => setAsk(null)} />}
     </>
