@@ -11,6 +11,7 @@ import { COLLISION, FORCE_TYPES, SURFACE_NAMES } from './collisionTable';
 const FORCE = new Set(FORCE_TYPES);
 let romPromise = null;
 const blocks = new Map();
+const MAX_CACHED_BLOCKS = 4;
 
 async function rom() {
   romPromise ??= getRom('us').then((r) => (r ? new Uint8Array(r instanceof ArrayBuffer ? r : r.buffer ?? r) : null));
@@ -50,6 +51,10 @@ export async function romGeometry(level, area) {
   if (!blocks.has(blockOff)) {
     const data = await rom();
     if (!data) return EMPTY;
+    if (blocks.size >= MAX_CACHED_BLOCKS) {
+      const oldest = blocks.keys().next().value;
+      blocks.delete(oldest);
+    }
     blocks.set(blockOff, mio0(data, blockOff));
   }
   const d = blocks.get(blockOff);

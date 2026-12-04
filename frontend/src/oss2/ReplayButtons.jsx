@@ -10,6 +10,8 @@ export default function FacetReplayButtons({ node, run, onPlayReplay }) {
   const rep = node.stats?.replays || {};
   const isSide = node.kind === 'Side';
   const isLens = node.kind === 'Lens';
+  const onBestRun = rep.on_best_run;
+  const sourceTag = onBestRun === true ? 'Best Run' : onBestRun === false ? 'Archive fallback' : null;
 
   const items = [];
 
@@ -19,7 +21,7 @@ export default function FacetReplayButtons({ node, run, onPlayReplay }) {
       tone: 'enter',
       label: isSide ? '▶ Enter Plane Zone' : '▶ Replay Entering',
       cell: rep.enter_cell,
-      title: `${node.name} · Entering (f${rep.enter_cell.frames})`,
+      title: `${node.name} · Entering (f${rep.enter_cell.frames})${sourceTag ? ` · ${sourceTag}` : ''}`,
     });
   }
 
@@ -29,7 +31,7 @@ export default function FacetReplayButtons({ node, run, onPlayReplay }) {
       tone: 'leave',
       label: isSide ? '▶ Leave Plane Zone' : '▶ Replay Leaving',
       cell: rep.leave_cell,
-      title: `${node.name} · Leaving (f${rep.leave_cell.frames})`,
+      title: `${node.name} · Leaving (f${rep.leave_cell.frames})${sourceTag ? ` · ${sourceTag}` : ''}`,
     });
   }
 
@@ -103,31 +105,60 @@ export default function FacetReplayButtons({ node, run, onPlayReplay }) {
 
   return (
     <div className="oss2-card">
-      <div className="oss2-card-title">🎬 Replays (seeks 5s before event)</div>
+      <div className="oss2-card-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+        <span>🎬 Replays (seeks 5s before event)</span>
+        {onBestRun === true && (
+          <span
+            className="oss2-pill"
+            style={{
+              background: 'rgba(250, 204, 21, 0.18)',
+              color: '#fde047',
+              borderColor: 'rgba(250, 204, 21, 0.45)',
+              fontSize: 10,
+            }}
+            title="Entering/leaving replays follow the current best-progress run lineage"
+          >
+            ★ Best Run
+          </span>
+        )}
+        {onBestRun === false && (
+          <span
+            className="oss2-pill dim"
+            style={{ fontSize: 10 }}
+            title="Facet not visited on the current best run; showing earliest archive replay"
+          >
+            Archive fallback
+          </span>
+        )}
+      </div>
       <div className="oss2-replay-list">
-        {items.map((it) => (
-          <div key={it.key} className="oss2-replay-row">
-            <button
-              className={`oss2-replay-btn ${it.tone}`}
-              onClick={() => onPlayReplay?.(it.cell, it.title)}
-              title={`Watch SM64 replay starting at f${Math.max(0, it.cell.frames - 150)} -> f${it.cell.frames} (cell #${it.cell.id})`}
-            >
-              <span>{it.label}</span>
-              <span className="oss2-mono" style={{ opacity: 0.9, fontSize: 10.5 }}>
-                f{it.cell.frames} ({formatClock(it.cell.frames)})
-              </span>
-            </button>
-            <a
-              className="oss2-replay-dl"
-              href={replayM64Url(run, it.cell.id, { download: true })}
-              download={`${run}-${node.name}-${it.key}-f${it.cell.frames}.m64`}
-              title={`Download .m64 up to cell #${it.cell.id} (f${it.cell.frames})`}
-              onClick={(e) => e.stopPropagation()}
-            >
-              ⬇ .m64
-            </a>
-          </div>
-        ))}
+        {items.map((it) => {
+          const itemBest = it.cell.on_best_run ?? onBestRun;
+          const itemTag = itemBest === true ? ' [Best Run]' : itemBest === false ? ' [Archive fallback]' : '';
+          return (
+            <div key={it.key} className="oss2-replay-row">
+              <button
+                className={`oss2-replay-btn ${it.tone}`}
+                onClick={() => onPlayReplay?.(it.cell, it.title)}
+                title={`Watch SM64 replay starting at f${Math.max(0, it.cell.frames - 150)} -> f${it.cell.frames} (cell #${it.cell.id})${itemTag}`}
+              >
+                <span>{it.label}</span>
+                <span className="oss2-mono" style={{ opacity: 0.9, fontSize: 10.5 }}>
+                  f{it.cell.frames} ({formatClock(it.cell.frames)})
+                </span>
+              </button>
+              <a
+                className="oss2-replay-dl"
+                href={replayM64Url(run, it.cell.id, { download: true })}
+                download={`${run}-${node.name}-${it.key}-f${it.cell.frames}.m64`}
+                title={`Download .m64 up to cell #${it.cell.id} (f${it.cell.frames})`}
+                onClick={(e) => e.stopPropagation()}
+              >
+                ⬇ .m64
+              </a>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

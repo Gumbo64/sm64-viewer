@@ -28,11 +28,13 @@ const STAR_PALETTE = [
 ].map((c) => new THREE.Color(c));
 const GREY = new THREE.Color('#475569');
 
-function sampleRamp(stops, t) {
+function sampleRampInto(stops, t, out) {
   const x = Math.max(0, Math.min(1, t)) * (stops.length - 1);
   const i = Math.min(stops.length - 2, Math.floor(x));
-  return stops[i].clone().lerp(stops[i + 1], x - i);
+  return out.copy(stops[i]).lerp(stops[i + 1], x - i);
 }
+
+const BUSY_TINT = new THREE.Color('#e2e8f0');
 
 function surfaceColor(type, ny) {
   if (/PAINTING/.test(type)) return '#c9a227';
@@ -383,12 +385,21 @@ export default function Oss2Map3D({
       setHoverInfo(null);
     };
 
+    let lastHoverTs = 0;
+    let lastHoverKey = '';
     const onPointerMove = (ev) => {
       if (ev.buttons) {
         renderer.domElement.style.cursor = 'grabbing';
-        setHoverInfo(null);
+        if (lastHoverKey) {
+          lastHoverKey = '';
+          setHoverInfo(null);
+        }
         return;
       }
+      const now = performance.now();
+      if (now - lastHoverTs < 45) return;
+      lastHoverTs = now;
+
       const rect = setNdc(ev);
       raycaster.setFromCamera(ndc, camera);
       const volMeshes = state.pickableVolumes.map((v) => v.mesh);
@@ -399,12 +410,16 @@ export default function Oss2Map3D({
           const meta = hitObj.userData?.oss2Facet;
           if (meta) {
             renderer.domElement.style.cursor = 'pointer';
-            setHoverInfo({
-              x: ev.clientX - rect.left,
-              y: ev.clientY - rect.top,
-              type: 'facet',
-              node: meta,
-            });
+            const hk = `f:${meta.id}`;
+            if (hk !== lastHoverKey) {
+              lastHoverKey = hk;
+              setHoverInfo({
+                x: ev.clientX - rect.left,
+                y: ev.clientY - rect.top,
+                type: 'facet',
+                node: meta,
+              });
+            }
             return;
           }
         }
@@ -416,18 +431,25 @@ export default function Oss2Map3D({
           const cell = state.pointsCells[idx];
           if (cell) {
             renderer.domElement.style.cursor = 'pointer';
-            setHoverInfo({
-              x: ev.clientX - rect.left,
-              y: ev.clientY - rect.top,
-              type: 'cell',
-              cell,
-            });
+            const hk = `c:${cell.id}`;
+            if (hk !== lastHoverKey) {
+              lastHoverKey = hk;
+              setHoverInfo({
+                x: ev.clientX - rect.left,
+                y: ev.clientY - rect.top,
+                type: 'cell',
+                cell,
+              });
+            }
             return;
           }
         }
       }
       renderer.domElement.style.cursor = 'grab';
-      setHoverInfo(null);
+      if (lastHoverKey) {
+        lastHoverKey = '';
+        setHoverInfo(null);
+      }
     };
 
     const onPointerUp = (ev) => {
@@ -626,8 +648,11 @@ export default function Oss2Map3D({
         st.pickableVolumes.push({ mesh, node, info });
 
         if (toggles.showWireframes || isSelected) {
+          const tmpSph = new THREE.SphereGeometry(info.radius * 1.003, 18, 12);
+          const wfGeo = new THREE.WireframeGeometry(tmpSph);
+          tmpSph.dispose();
           const wf = new THREE.LineSegments(
-            new THREE.WireframeGeometry(new THREE.SphereGeometry(info.radius * 1.003, 18, 12)),
+            wfGeo,
             new THREE.LineBasicMaterial({
               color: isSelected ? '#ffffff' : colorHex,
               transparent: true,
@@ -766,8 +791,10 @@ export default function Oss2Map3D({
         const cz = (b[2] + b[5]) * 0.5;
 
         const boxGeo = new THREE.BoxGeometry(sx, sy, sz);
+        const boxEdgesGeo = new THREE.EdgesGeometry(boxGeo);
+        boxGeo.dispose();
         const boxEdges = new THREE.LineSegments(
-          new THREE.EdgesGeometry(boxGeo),
+          boxEdgesGeo,
           new THREE.LineBasicMaterial({
             color: isSelected ? '#ffffff' : '#38bdf8',
             transparent: true,
@@ -841,8 +868,11 @@ export default function Oss2Map3D({
         if (isSelected) st.pulseMeshes.push(ring);
 
         if (toggles.showWireframes || isSelected) {
+          const tmpSph = new THREE.SphereGeometry(r * 1.01, 12, 8);
+          const wfGeo = new THREE.WireframeGeometry(tmpSph);
+          tmpSph.dispose();
           const wf = new THREE.LineSegments(
-            new THREE.WireframeGeometry(new THREE.SphereGeometry(r * 1.01, 12, 8)),
+            wfGeo,
             new THREE.LineBasicMaterial({ color: isSelected ? '#ffffff' : colorHex, transparent: true, opacity: isSelected ? 0.9 : 0.32 }),
           );
           grp.add(wf);
@@ -903,12 +933,12 @@ export default function Oss2Map3D({
       positions[3 * i + 2] = c.z;
 
       if (toggles.colorBy === 'frames') {
-        tmp.copy(sampleRamp(VIRIDIS, (c.frames - minF) / spanF));
+        sampleRampInto(VIRIDIS, (c.frames - minF) / spanF, tmp);
       } else if (toggles.colorBy === 'stars') {
         tmp.copy(STAR_PALETTE[Math.min(STAR_PALETTE.length - 1, Math.max(0, c.stars || 0))]);
       } else if (toggles.colorBy === 'visits') {
         if (c.visits <= 0) tmp.copy(GREY);
-        else tmp.copy(sampleRamp(VIRIDIS, Math.log1p(c.visits) / Math.max(1e-5, logMaxV)));
+        else sampleRampInto(VIRIDIS, Math.log1p(c.visits) / Math.max(1e-5, logMaxV), tmp);
       } else if (toggles.colorBy === 'red_coins') {
         const rc = Math.min(8, Math.max(0, c.red_coins || 0));
         tmp.copy(REDCOIN_RAMP[rc]);
@@ -919,7 +949,7 @@ export default function Oss2Map3D({
       }
 
       if (c.busy) {
-        tmp.lerp(new THREE.Color('#e2e8f0'), 0.25);
+        tmp.lerp(BUSY_TINT, 0.25);
       }
       colors[3 * i] = tmp.r;
       colors[3 * i + 1] = tmp.g;

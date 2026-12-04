@@ -3,7 +3,7 @@ import { LEVELS, levelName, shortName } from '../oss/zones';
 
 let resolvedBase = null;
 
-async function fetchJsonWithFallback(path) {
+async function fetchJsonWithFallback(path, { signal, etag } = {}) {
   const candidates = resolvedBase
     ? [resolvedBase]
     : ['/oss2-api', `http://${window.location.hostname}:8095`];
@@ -11,7 +11,17 @@ async function fetchJsonWithFallback(path) {
   let lastErr = null;
   for (const base of candidates) {
     try {
-      const res = await fetch(`${base}${path}`, { cache: 'no-store' });
+      const headers = {};
+      if (etag) headers['If-None-Match'] = etag;
+      const res = await fetch(`${base}${path}`, {
+        cache: 'no-store',
+        signal,
+        headers,
+      });
+      if (res.status === 304) {
+        resolvedBase = base;
+        return { notModified: true, etag: res.headers.get('etag') || etag, data: null };
+      }
       const ct = res.headers.get('content-type') || '';
       if (!res.ok) {
         if (ct.includes('application/json')) {
@@ -26,38 +36,46 @@ async function fetchJsonWithFallback(path) {
       }
       const data = await res.json();
       resolvedBase = base;
-      return data;
+      return { notModified: false, etag: res.headers.get('etag'), data };
     } catch (e) {
+      if (e?.name === 'AbortError') throw e;
       lastErr = e;
     }
   }
   throw lastErr || new Error('Failed to reach oss2_viz_server (port 8095)');
 }
 
-export const fetchRuns = () => fetchJsonWithFallback('/api/oss2/runs');
-export const fetchAtlases = () => fetchJsonWithFallback('/api/oss2/atlases');
+export const fetchRuns = async (opts) => (await fetchJsonWithFallback('/api/oss2/runs', opts)).data;
+export const fetchAtlases = async (opts) => (await fetchJsonWithFallback('/api/oss2/atlases', opts)).data;
 
-export const fetchAtlas = ({ run, atlas } = {}) => {
+export const fetchAtlas = ({ run, atlas } = {}, opts) => {
   const qs = new URLSearchParams();
   if (run) qs.set('run', run);
   if (atlas) qs.set('atlas', atlas);
-  return fetchJsonWithFallback(`/api/oss2/atlas?${qs.toString()}`);
+  return fetchJsonWithFallback(`/api/oss2/atlas?${qs.toString()}`, opts);
 };
 
-export const fetchRunData = ({ run, level, area, maxCells = 12000 }) => {
+export const fetchRunData = ({ run, level, area, maxCells = 6000 }, opts) => {
   const qs = new URLSearchParams();
   qs.set('run', run);
   if (level != null) qs.set('level', String(level));
   if (area != null) qs.set('area', String(area));
   qs.set('max_cells', String(maxCells));
-  return fetchJsonWithFallback(`/api/oss2/run_data?${qs.toString()}`);
+  return fetchJsonWithFallback(`/api/oss2/run_data?${qs.toString()}`, opts);
 };
 
-export const fetchFacetReplays = ({ run, facet }) => {
+export const fetchCellKey = async ({ run, id }, opts) => {
+  const qs = new URLSearchParams();
+  qs.set('run', run);
+  qs.set('id', String(id));
+  return (await fetchJsonWithFallback(`/api/oss2/cell?${qs.toString()}`, opts)).data;
+};
+
+export const fetchFacetReplays = async ({ run, facet }, opts) => {
   const qs = new URLSearchParams();
   qs.set('run', run);
   qs.set('facet', String(facet));
-  return fetchJsonWithFallback(`/api/oss2/facet_replays?${qs.toString()}`);
+  return (await fetchJsonWithFallback(`/api/oss2/facet_replays?${qs.toString()}`, opts)).data;
 };
 
 export function replayM64Url(run, cellId, { download = false } = {}) {

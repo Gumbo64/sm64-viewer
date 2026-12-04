@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   fetchAtlas,
   fetchAtlases,
+  fetchCellKey,
   fetchRunData,
   fetchRuns,
   flattenAtlas,
@@ -63,11 +64,15 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
     state?.facet != null ? Number(state.facet) : null,
   );
   const [selectedCell, setSelectedCell] = useState(null);
+  const [selectedCellRawKey, setSelectedCellRawKey] = useState(null);
   const [inspectorTab, setInspectorTab] = useState('volume'); // 'volume' | 'cell'
   const [focusRequest, setFocusRequest] = useState(null);
   const [fitSeq, setFitSeq] = useState(0);
   const [error, setError] = useState(null);
   const [lastUpdated, setLastUpdated] = useState(null);
+  const [lastRefreshMs, setLastRefreshMs] = useState(null);
+  const [autoPausedNote, setAutoPausedNote] = useState(null);
+  const [loadingZone, setLoadingZone] = useState(false);
 
   // Collapsible Global Info cards
   const [openGlobal, setOpenGlobal] = useState({
@@ -80,6 +85,16 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
   const userPickedLevelRef = useRef(state?.level != null);
   const runPickerRef = useRef(null);
   const runWheelTimerRef = useRef(null);
+  const atlasAbortRef = useRef(null);
+  const runDataAbortRef = useRef(null);
+  const atlasEtagRef = useRef(null);
+  const runDataEtagRef = useRef(null);
+  const atlasTargetKeyRef = useRef('');
+  const runDataTargetKeyRef = useRef('');
+  const refreshInFlightRef = useRef(false);
+  const levelAreaRef = useRef(levelArea);
+  levelAreaRef.current = levelArea;
+  const pollCountRef = useRef(0);
 
   // Per-area geometry visibility defaults (shared with tree/cells/routes/ar views).
   useEffect(() => {
@@ -99,13 +114,16 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
     });
   }, [selectedRun, page, levelArea, selectedFacetId, onState]);
 
-  // Initial load of runs & atlases
-  const loadLists = useCallback(async () => {
+  // Load runs list (and atlases on initial mount or manual refresh)
+  const loadLists = useCallback(async ({ includeAtlases = false } = {}) => {
     try {
-      const [rRes, aRes] = await Promise.all([fetchRuns(), fetchAtlases()]);
-      const rList = rRes.runs || [];
+      const rRes = await fetchRuns();
+      const rList = rRes?.runs || [];
       setRuns(rList);
-      setAtlases(aRes.atlases || []);
+      if (includeAtlases) {
+        const aRes = await fetchAtlases();
+        setAtlases(aRes?.atlases || []);
+      }
       setSelectedRun((prev) => {
         if (prev && prev !== '1' && rList.some((r) => r.name === prev)) return prev;
         // Prefer live run, else newest run
@@ -114,64 +132,193 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
       });
       setError(null);
     } catch (e) {
+      if (e?.name === 'AbortError') return;
       setError(`Data server unreachable: ${e.message}`);
     }
   }, []);
 
   useEffect(() => {
-    loadLists();
+    loadLists({ includeAtlases: true });
   }, [loadLists]);
 
-  // Load Atlas + Run Data
-  const loadAllData = useCallback(async () => {
-    try {
-      const aData = await fetchAtlas(
-        selectedRun ? { run: selectedRun } : { atlas: selectedAtlasFile },
-      );
-      setAtlasPayload(aData);
+  // Fetch Atlas (only when run/atlas changes, or on explicit/auto refresh with ETag 304)
+  const loadAtlasOnly = useCallback(async ({ force = false } = {}) => {
+    const targetKey = selectedRun ? `run:${selectedRun}` : `atlas:${selectedAtlasFile}`;
+    if (atlasTargetKeyRef.current !== targetKey) {
+      atlasTargetKeyRef.current = targetKey;
+      atlasEtagRef.current = null;
+    }
+    atlasAbortRef.current?.abort();
+    const ac = new AbortController();
+    atlasAbortRef.current = ac;
 
-      if (selectedRun) {
-        const rd = await fetchRunData({
-          run: selectedRun,
-          level: userPickedLevelRef.current && levelArea ? levelArea.level : undefined,
-          area: userPickedLevelRef.current && levelArea ? levelArea.area : undefined,
-          maxCells: 12000,
-        });
-        setRunData(rd);
-        if (!userPickedLevelRef.current || !levelArea) {
-          setLevelArea({ level: rd.level, area: rd.area });
-        }
-      } else {
-        setRunData(null);
-        if (!levelArea) {
-          const firstStage = aData?.global_config?.stages?.[0];
-          if (firstStage?.level != null) {
-            setLevelArea({ level: firstStage.level, area: firstStage.area ?? 1 });
-          } else {
-            setLevelArea({ level: 6, area: 1 });
-          }
+    const res = await fetchAtlas(
+      selectedRun ? { run: selectedRun } : { atlas: selectedAtlasFile },
+      { signal: ac.signal, etag: force ? null : atlasEtagRef.current },
+    );
+    if (ac.signal.aborted) return null;
+    if (res.etag) atlasEtagRef.current = res.etag;
+    if (!res.notModified && res.data) {
+      setAtlasPayload(res.data);
+      if (!selectedRun && !levelAreaRef.current) {
+        const firstStage = res.data?.global_config?.stages?.[0];
+        if (firstStage?.level != null) {
+          setLevelArea({ level: firstStage.level, area: firstStage.area ?? 1 });
+        } else {
+          setLevelArea({ level: 6, area: 1 });
         }
       }
+    }
+    return res;
+  }, [selectedRun, selectedAtlasFile]);
+
+  // Fetch active Level/Area cell cloud only (fast, aborts stale area switches immediately)
+  const loadRunDataOnly = useCallback(async ({ force = false, areaOverride = undefined } = {}) => {
+    if (!selectedRun) {
+      setRunData(null);
+      return null;
+    }
+    const la = areaOverride !== undefined ? areaOverride : levelAreaRef.current;
+    const reqLevel = userPickedLevelRef.current && la ? la.level : undefined;
+    const reqArea = userPickedLevelRef.current && la ? la.area : undefined;
+    const targetKey = `${selectedRun}:${reqLevel ?? 'auto'}:${reqArea ?? 'auto'}`;
+    if (runDataTargetKeyRef.current !== targetKey) {
+      runDataTargetKeyRef.current = targetKey;
+      runDataEtagRef.current = null;
+    }
+
+    runDataAbortRef.current?.abort();
+    const ac = new AbortController();
+    runDataAbortRef.current = ac;
+    setLoadingZone(true);
+
+    try {
+      const res = await fetchRunData(
+        {
+          run: selectedRun,
+          level: reqLevel,
+          area: reqArea,
+          maxCells: 6000,
+        },
+        { signal: ac.signal, etag: force ? null : runDataEtagRef.current },
+      );
+      if (ac.signal.aborted) return null;
+      if (res.etag) runDataEtagRef.current = res.etag;
+      if (!res.notModified && res.data) {
+        setRunData(res.data);
+        if (!userPickedLevelRef.current || !la) {
+          setLevelArea({ level: res.data.level, area: res.data.area });
+        }
+      }
+      return res;
+    } finally {
+      if (runDataAbortRef.current === ac) setLoadingZone(false);
+    }
+  }, [selectedRun]);
+
+  // Full refresh (Atlas + active area runData in parallel, measured for >2s auto-pause)
+  const loadAllData = useCallback(async ({ force = false, isAuto = false, includeRuns = false } = {}) => {
+    if (isAuto && refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
+    const t0 = performance.now();
+    try {
+      const tasks = [loadAtlasOnly({ force })];
+      if (selectedRun) tasks.push(loadRunDataOnly({ force }));
+      else setRunData(null);
+      if (includeRuns) tasks.push(loadLists({ includeAtlases: force }));
+      await Promise.all(tasks);
+      const dt = Math.round(performance.now() - t0);
+      setLastRefreshMs(dt);
       setLastUpdated(new Date());
       setError(null);
+      if (isAuto && dt > 2000) {
+        setAutoRefresh(false);
+        setAutoPausedNote(`Auto-refresh paused (refresh took ${(dt / 1000).toFixed(1)}s > 2s)`);
+      }
     } catch (e) {
+      if (e?.name === 'AbortError') return;
       setError(`Failed to load oss2 data: ${e.message}`);
+    } finally {
+      refreshInFlightRef.current = false;
     }
-  }, [selectedRun, selectedAtlasFile, levelArea]);
+  }, [selectedRun, loadAtlasOnly, loadRunDataOnly, loadLists]);
 
+  // Reload Atlas + RunData when run or standalone atlas changes
   useEffect(() => {
-    loadAllData();
-  }, [loadAllData]);
+    loadAllData({ force: false, isAuto: false });
+  }, [selectedRun, selectedAtlasFile, loadAllData]);
 
-  // Auto-refresh every 3 seconds
+  // Fast area switch: ONLY fetch run_data for the new (level, area), never re-fetch Atlas/Runs!
+  useEffect(() => {
+    if (!selectedRun || !userPickedLevelRef.current || !levelArea) return;
+    const t0 = performance.now();
+    loadRunDataOnly({ force: false, areaOverride: levelArea })
+      .then(() => {
+        setLastRefreshMs(Math.round(performance.now() - t0));
+        setLastUpdated(new Date());
+      })
+      .catch((e) => {
+        if (e?.name !== 'AbortError') setError(`Failed to load area data: ${e.message}`);
+      });
+  }, [selectedRun, levelArea, loadRunDataOnly]);
+
+  // Abort any pending requests on unmount
+  useEffect(() => {
+    return () => {
+      atlasAbortRef.current?.abort();
+      runDataAbortRef.current?.abort();
+    };
+  }, []);
+
+  // Serialized auto-refresh: waits 3s AFTER previous refresh finishes, skips hidden tabs,
+  // and auto-pauses if a refresh takes > 2 seconds.
   useEffect(() => {
     if (!autoRefresh) return;
-    const id = setInterval(() => {
-      loadLists();
-      loadAllData();
-    }, 3000);
-    return () => clearInterval(id);
-  }, [autoRefresh, loadLists, loadAllData]);
+    let cancelled = false;
+    let timer = null;
+
+    const schedule = () => {
+      if (cancelled) return;
+      timer = setTimeout(async () => {
+        if (cancelled) return;
+        if (!document.hidden) {
+          pollCountRef.current += 1;
+          await loadAllData({
+            force: false,
+            isAuto: true,
+            includeRuns: pollCountRef.current % 5 === 0,
+          });
+        }
+        schedule();
+      }, 3000);
+    };
+    schedule();
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [autoRefresh, loadAllData]);
+
+  // Lazily fetch raw_key only for the single cell the user inspects
+  useEffect(() => {
+    if (!selectedCell || !selectedRun) {
+      setSelectedCellRawKey(null);
+      return;
+    }
+    if (selectedCell.raw_key) {
+      setSelectedCellRawKey(selectedCell.raw_key);
+      return;
+    }
+    const ac = new AbortController();
+    setSelectedCellRawKey(null);
+    fetchCellKey({ run: selectedRun, id: selectedCell.id }, { signal: ac.signal })
+      .then((res) => {
+        if (!ac.signal.aborted) setSelectedCellRawKey(res?.raw_key || []);
+      })
+      .catch(() => {});
+    return () => ac.abort();
+  }, [selectedCell, selectedRun]);
 
   // Flatten Atlas tree for fast lookups
   const flatAtlas = useMemo(() => flattenAtlas(atlasPayload?.atlas), [atlasPayload?.atlas]);
@@ -362,9 +509,10 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
 
   // Decode selectedCell's raw_key entries into readable Facet.field = value rows
   const decodedCellKey = useMemo(() => {
-    if (!selectedCell?.raw_key) return [];
+    const rk = selectedCell?.raw_key || selectedCellRawKey;
+    if (!rk || !rk.length) return [];
     const fmap = runData?.facets_map || {};
-    return selectedCell.raw_key.map(([oid, fidx, val]) => {
+    return rk.map(([oid, fidx, val]) => {
       const f = fmap[String(oid)] || flatAtlas.byId.get(oid);
       const fname = f?.fields?.[fidx] ?? `f${fidx}`;
       return {
@@ -375,7 +523,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
         val,
       };
     });
-  }, [selectedCell, runData?.facets_map, flatAtlas.byId]);
+  }, [selectedCell, selectedCellRawKey, runData?.facets_map, flatAtlas.byId]);
 
   const cellById = useMemo(() => {
     const m = new Map();
@@ -471,27 +619,59 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
 
         <button
           className={`oss2-btn${autoRefresh ? ' active' : ''}`}
-          onClick={() => setAutoRefresh((v) => !v)}
-          title="Automatically refresh live run data every 3 seconds"
+          onClick={() => {
+            setAutoPausedNote(null);
+            setAutoRefresh((v) => !v);
+          }}
+          title={autoPausedNote || 'Automatically refresh every 3s (auto-pauses if refresh takes > 2s)'}
         >
-          {autoRefresh ? '⏱ Auto 3s: ON' : '⏱ Auto 3s: OFF'}
+          {autoRefresh ? '⏱ Auto 3s: ON' : autoPausedNote ? '⏸ Auto: PAUSED (>2s)' : '⏱ Auto 3s: OFF'}
         </button>
 
-        <button className="oss2-btn" onClick={() => { loadLists(); loadAllData(); }} title="Refresh now">
-          ↻ Refresh
+        <button
+          className="oss2-btn"
+          onClick={() => {
+            loadAllData({ force: true, isAuto: false, includeRuns: true });
+          }}
+          title="Refresh now"
+        >
+          {loadingZone ? '⏳ Loading…' : '↻ Refresh'}
         </button>
 
         {lastUpdated && (
-          <span className="oss2-muted oss2-mono" style={{ fontSize: 10.5, whiteSpace: 'nowrap' }}>
+          <span
+            className="oss2-muted oss2-mono"
+            style={{ fontSize: 10.5, whiteSpace: 'nowrap' }}
+            title={autoPausedNote || undefined}
+          >
             {lastUpdated.toLocaleTimeString()}
+            {lastRefreshMs != null ? ` (${lastRefreshMs}ms)` : ''}
           </span>
         )}
       </header>
 
+      {autoPausedNote && !autoRefresh && (
+        <div
+          className="oss2-error-banner"
+          style={{ background: 'rgba(245, 158, 11, 0.14)', borderColor: 'rgba(245, 158, 11, 0.45)', color: '#fde68a' }}
+        >
+          <span>⏸ {autoPausedNote}</span>
+          <button
+            className="oss2-btn"
+            onClick={() => {
+              setAutoPausedNote(null);
+              setAutoRefresh(true);
+            }}
+          >
+            Resume Auto-Refresh
+          </button>
+        </div>
+      )}
+
       {error && (
         <div className="oss2-error-banner">
           <span>⚠ {error}</span>
-          <button className="oss2-btn" onClick={() => { loadLists(); loadAllData(); }}>Retry</button>
+          <button className="oss2-btn" onClick={() => loadAllData({ force: true, isAuto: false, includeRuns: true })}>Retry</button>
         </div>
       )}
 
@@ -1075,6 +1255,9 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                   facetsInLevel.map((f) => {
                     const isSel = f.id === selectedFacetId;
                     const color = kindColor(f.kind);
+                    const rep = f.stats?.replays;
+                    const onBest = rep?.on_best_run === true;
+                    const repTag = rep?.on_best_run === true ? 'Best Run' : rep?.on_best_run === false ? 'Archive fallback' : null;
                     return (
                       <div
                         key={f.id}
@@ -1089,34 +1272,39 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: f.kind === 'Stage' ? 700 : 500 }}>
                             {f.name}
                           </span>
+                          {onBest && (
+                            <span style={{ color: '#fde047', fontSize: 10, flexShrink: 0 }} title="Visited on current best run">
+                              ★
+                            </span>
+                          )}
                         </div>
                         <span className="oss2-level-meta">
                           <span style={{ color }}>{f.kind}</span>
                           <b>{formatNum(f.stats?.cells || 0)}</b>
-                          {selectedRun && f.stats?.replays?.enter_cell && (
+                          {selectedRun && rep?.enter_cell && (
                             <button
                               className="oss2-replay-mini"
-                              title={`Replay entering ${f.name} (f${f.stats.replays.enter_cell.frames})`}
+                              title={`Replay entering ${f.name} (f${rep.enter_cell.frames})${repTag ? ` · ${repTag}` : ''}`}
                               onClick={(ev) => {
                                 ev.stopPropagation();
                                 handlePlayReplay(
-                                  f.stats.replays.enter_cell,
-                                  `${f.name} · Entering (f${f.stats.replays.enter_cell.frames})`,
+                                  rep.enter_cell,
+                                  `${f.name} · Entering (f${rep.enter_cell.frames})${repTag ? ` · ${repTag}` : ''}`,
                                 );
                               }}
                             >
                               ▶
                             </button>
                           )}
-                          {selectedRun && f.stats?.replays?.leave_cell && (
+                          {selectedRun && rep?.leave_cell && (
                             <button
                               className="oss2-replay-mini leave"
-                              title={`Replay leaving ${f.name} (f${f.stats.replays.leave_cell.frames})`}
+                              title={`Replay leaving ${f.name} (f${rep.leave_cell.frames})${repTag ? ` · ${repTag}` : ''}`}
                               onClick={(ev) => {
                                 ev.stopPropagation();
                                 handlePlayReplay(
-                                  f.stats.replays.leave_cell,
-                                  `${f.name} · Leaving (f${f.stats.replays.leave_cell.frames})`,
+                                  rep.leave_cell,
+                                  `${f.name} · Leaving (f${rep.leave_cell.frames})${repTag ? ` · ${repTag}` : ''}`,
                                 );
                               }}
                             >
