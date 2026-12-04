@@ -12,6 +12,44 @@ The start page has runs from the
 searches that learn to play the game, in date order with their results. You
 can also open your own replay files.
 
+## OSS2 Atlas Explorer
+
+**Open it: <https://gumbo64.github.io/sm64-viewer/?oss2=1>**, or press
+**OSS2 Atlas ▸** on the start page.
+
+[OSS2](https://github.com/Gumbo64/sm64-AI-binds/tree/obrrt-v2) is the
+sm64-AI-binds search engine: a JSON **Atlas** splits a run into stages, and a
+Go-Explore archive of game states, sorted into cells by **Facets**, grows
+toward the goal. The explorer shows it in the browser:
+
+- **34 validated atlases**, including `star120_jp`, `star16_moatwarp_jp_v2`,
+  `star16_1trip_jp` and the `coin100_*` courses. Each one shows its stage
+  tree and settings.
+- **Go-Explore run snapshots**: cells drawn per level and area, the lineage of
+  the best cell, per-stage and per-facet stats, and replays you can play from
+  any cell.
+
+The Pages site serves a static snapshot from `frontend/public/oss2/`. To
+regenerate it from a local sm64-AI-binds checkout next to this repository, run
+`frontend/scripts/build_oss2_static.sh`.
+
+**Live mode.** To watch searches as they run, start the data server from
+sm64-AI-binds and the dev server here:
+
+```sh
+python3 sm64-AI-binds/objective-rrt-v2/oss2/tools/oss2_viz_server.py   # port 8095
+(cd sm64-viewer/frontend && npx vite --host 0.0.0.0 --port 5173)        # proxies /oss2-api to :8095
+```
+
+The explorer uses the live server when it finds one and the snapshot
+otherwise. `?oss2live=1` forces the live server and `?oss2live=0` forces the
+snapshot.
+
+The engine, the atlases and the notes on using OSS2 for MuJoCo, robotics and
+other simulators are in
+[Gumbo64/sm64-AI-binds](https://github.com/Gumbo64/sm64-AI-binds/tree/obrrt-v2)
+(branch `obrrt-v2`).
+
 ## You need a ROM
 
 The viewer runs the game itself, so the first time you open it, it asks for a
