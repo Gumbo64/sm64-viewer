@@ -5,6 +5,7 @@ import {
   fetchCellKey,
   fetchRunData,
   fetchRuns,
+  isStaticMode,
   flattenAtlas,
   formatClock,
   formatLevelArea,
@@ -40,13 +41,17 @@ const DEFAULT_TOGGLES = {
   levelWireframe: false,
 };
 
+const DEFAULT_ATLAS = 'star16.json';
+
 export default function Oss2View({ state, onState, onPlay, onBack }) {
   const [page, setPage] = useState(state?.page === 'explorer' ? 'explorer' : 'live3d');
   const [runs, setRuns] = useState([]);
   const [atlases, setAtlases] = useState([]);
   const [selectedRun, setSelectedRun] = useState(state?.run || '');
-  const [selectedAtlasFile, setSelectedAtlasFile] = useState('star16.json');
+  const [selectedAtlasFile, setSelectedAtlasFile] = useState(DEFAULT_ATLAS);
   const [autoRefresh, setAutoRefresh] = useState(true);
+  // True when serving the bundled public/oss2/ snapshot (GitHub Pages, no :8095 server).
+  const [staticSnapshot, setStaticSnapshot] = useState(false);
 
   const [atlasPayload, setAtlasPayload] = useState(null);
   const [runData, setRunData] = useState(null);
@@ -122,7 +127,18 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
       setRuns(rList);
       if (includeAtlases) {
         const aRes = await fetchAtlases();
-        setAtlases(aRes?.atlases || []);
+        const aList = aRes?.atlases || [];
+        setAtlases(aList);
+        // Default standalone atlas: star16.json live; the first featured atlas
+        // (star120_jp.json) in the static snapshot; else whatever exists.
+        setSelectedAtlasFile((prev) => {
+          if (isStaticMode() && prev === DEFAULT_ATLAS && aList[0]?.featured) return aList[0].filename;
+          return aList.some((a) => a.filename === prev) ? prev : aList[0]?.filename || prev;
+        });
+      }
+      if (isStaticMode()) {
+        setStaticSnapshot(true);
+        setAutoRefresh(false);
       }
       setSelectedRun((prev) => {
         if (prev && prev !== '1' && rList.some((r) => r.name === prev)) return prev;
@@ -478,6 +494,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
     (cellRef, title) => {
       if (!selectedRun || !cellRef || cellRef.id == null) return;
       const url = replayM64Url(selectedRun, cellRef.id);
+      if (!url) return;
       const frames = Number(cellRef.frames) || 0;
       const start = Math.max(0, frames - 150);
       const replayTitle = title || `${selectedRun} · cell #${cellRef.id} (f${frames})`;
@@ -578,7 +595,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
           onChange={(e) => handleSelectRun(e.target.value)}
           title="Select an OSS2 search run (scroll wheel to step through runs)"
         >
-          <option value="">(Standalone Atlas — No Run)</option>
+          <option value="">{staticSnapshot ? `📚 Browse ${atlases.length} Atlases (no run)` : '(Standalone Atlas — No Run)'}</option>
           {runs.map((r) => (
             <option key={r.name} value={r.name}>
               {r.live ? '● LIVE · ' : ''}
@@ -598,7 +615,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
           >
             {atlases.map((a) => (
               <option key={a.filename} value={a.filename}>
-                {a.name} ({a.filename})
+                {a.featured ? '★ ' : ''}{a.name} ({a.filename}{a.stages_count != null ? ` · ${a.stages_count} stages / ${a.facets_count} facets` : ''})
               </option>
             ))}
           </select>
@@ -608,6 +625,14 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
           {isLive && <span className="oss2-pulse-dot" />}
           {isLive ? 'LIVE' : selectedRun ? 'STATIC' : 'ATLAS ONLY'}
         </span>
+        {staticSnapshot && (
+          <span
+            className="oss2-pill dim"
+            title="No oss2_viz_server here (GitHub Pages): showing a bundled snapshot of real OSS2 atlases and runs. Run oss2_viz_server.py on :8095 locally for live data."
+          >
+            📦 Static snapshot
+          </span>
+        )}
 
         <div className="oss2-spacer" />
 
@@ -617,7 +642,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
           </span>
         )}
 
-        <button
+        {!staticSnapshot && <button
           className={`oss2-btn${autoRefresh ? ' active' : ''}`}
           onClick={() => {
             setAutoPausedNote(null);
@@ -626,7 +651,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
           title={autoPausedNote || 'Automatically refresh every 3s (auto-pauses if refresh takes > 2s)'}
         >
           {autoRefresh ? '⏱ Auto 3s: ON' : autoPausedNote ? '⏸ Auto: PAUSED (>2s)' : '⏱ Auto 3s: OFF'}
-        </button>
+        </button>}
 
         <button
           className="oss2-btn"
@@ -1184,7 +1209,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                     {selectedCell.health != null && <span className="oss2-pill health">HP: {selectedCell.health}</span>}
                     {selectedCell.coins != null && <span className="oss2-pill coin">coins: {selectedCell.coins}</span>}
                   </div>
-                  {selectedRun && (
+                  {selectedRun && replayM64Url(selectedRun, selectedCell.id) && (
                     <div className="oss2-replay-row" style={{ marginTop: 4 }}>
                       <button
                         className="oss2-replay-btn enter"

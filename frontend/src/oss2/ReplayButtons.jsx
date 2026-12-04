@@ -1,4 +1,4 @@
-import { formatClock, replayM64Url } from './api';
+import { formatClock, isStaticMode, replayM64Url } from './api';
 
 /**
  * Reusable Replay action buttons for any OSS2 Facet / Stage / Lens / Side / Quest node.
@@ -94,7 +94,13 @@ export default function FacetReplayButtons({ node, run, onPlayReplay }) {
     });
   }
 
+  // Static snapshot (GitHub Pages): only pre-built replays are playable.
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (!replayM64Url(run, items[i].cell.id)) items.splice(i, 1);
+  }
+
   if (!items.length) {
+    if (isStaticMode()) return null;
     return (
       <div className="oss2-card">
         <div className="oss2-card-title">🎬 Replays</div>

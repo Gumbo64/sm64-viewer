@@ -1,12 +1,80 @@
 // API client & shared metadata/helpers for OSS2 Atlas-Directive Live Visualizer.
 import { LEVELS, levelName, shortName } from '../oss/zones';
+import { emptyRunData, liveCandidates, resolveStatic, staticRun, staticReplayUrl } from './staticApi';
 
+// Live oss2_viz_server (:8095) when reachable (local dev), else the static snapshot
+// bundled under public/oss2/ (GitHub Pages). See scripts/build_oss2_static.py.
+const STATIC_ROOT = `${import.meta.env.BASE_URL.replace(/\/?$/, '/')}oss2/`;
+// Captured at import: App rewrites the query string (dropping unknown keys) on first render.
+const INITIAL_SEARCH = typeof window !== 'undefined' ? window.location.search : '';
 let resolvedBase = null;
+let staticMode = false;
+let staticIndexPromise = null;
+let staticIndexSync = null; // resolved manifest, for synchronous replay URL lookups
+const staticCache = new Map();
 
-async function fetchJsonWithFallback(path, { signal, etag } = {}) {
+/** True once the viewer is serving the bundled static snapshot instead of a live server. */
+export const isStaticMode = () => staticMode;
+
+// Shared, cached fetches deliberately ignore callers' AbortSignals (one caller's abort
+// must not poison the cache for the next); fetchStatic re-checks the signal instead.
+function loadStaticIndex() {
+  if (!staticIndexPromise) {
+    staticIndexPromise = fetch(`${STATIC_ROOT}index.json`)
+      .then((r) => {
+        if (!r.ok) throw new Error(`static snapshot index: HTTP ${r.status}`);
+        return r.json();
+      })
+      .catch((e) => {
+        staticIndexPromise = null;
+        throw e;
+      });
+  }
+  return staticIndexPromise;
+}
+
+function fetchStaticFile(file) {
+  if (!staticCache.has(file)) {
+    const p = fetch(`${STATIC_ROOT}${file}`)
+      .then((r) => {
+        if (!r.ok) throw new Error(`static snapshot ${file}: HTTP ${r.status}`);
+        return r.json();
+      });
+    p.catch(() => staticCache.delete(file));
+    staticCache.set(file, p);
+  }
+  return staticCache.get(file);
+}
+
+async function fetchStatic(path, { signal } = {}) {
+  const index = await loadStaticIndex();
+  staticIndexSync = index;
+  const r = resolveStatic(path, index);
+  if (r.error) throw new Error(r.error);
+  let data = r.data;
+  if (r.file) data = await fetchStaticFile(r.file);
+  if (r.empty) {
+    const meta = staticRun(index, r.empty.run);
+    const [l, a] = meta?.auto_zone || [];
+    const tpl = l != null ? await fetchStaticFile(`runs/${encodeURIComponent(r.empty.run)}/run_data/${l}_${a}.json`) : null;
+    data = emptyRunData(r.empty, meta, tpl);
+  }
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  staticMode = true;
+  return { notModified: false, etag: null, data };
+}
+
+async function fetchJsonWithFallback(path, opts = {}) {
+  if (staticMode) return fetchStatic(path, opts);
+  const { signal, etag } = opts;
   const candidates = resolvedBase
     ? [resolvedBase]
-    : ['/oss2-api', `http://${window.location.hostname}:8095`];
+    : liveCandidates({
+      hostname: window.location.hostname,
+      protocol: window.location.protocol,
+      search: INITIAL_SEARCH,
+      dev: !!import.meta.env.DEV,
+    });
 
   let lastErr = null;
   for (const base of candidates) {
@@ -42,7 +110,14 @@ async function fetchJsonWithFallback(path, { signal, etag } = {}) {
       lastErr = e;
     }
   }
-  throw lastErr || new Error('Failed to reach oss2_viz_server (port 8095)');
+  if (resolvedBase) throw lastErr || new Error('Failed to reach oss2_viz_server (port 8095)');
+  // No live server (GitHub Pages, or nothing on :8095): use the bundled snapshot.
+  try {
+    return await fetchStatic(path, opts);
+  } catch (e) {
+    if (e?.name === 'AbortError') throw e;
+    throw lastErr ? new Error(`${lastErr.message}; static snapshot: ${e.message}`) : e;
+  }
 }
 
 export const fetchRuns = async (opts) => (await fetchJsonWithFallback('/api/oss2/runs', opts)).data;
@@ -78,7 +153,11 @@ export const fetchFacetReplays = async ({ run, facet }, opts) => {
   return (await fetchJsonWithFallback(`/api/oss2/facet_replays?${qs.toString()}`, opts)).data;
 };
 
+// Static mode: only cells pre-built into the snapshot have a replay (else null -> hide button).
 export function replayM64Url(run, cellId, { download = false } = {}) {
+  if (staticMode) {
+    return staticReplayUrl(STATIC_ROOT, staticIndexSync, run, cellId);
+  }
   const base = resolvedBase || '/oss2-api';
   const qs = new URLSearchParams();
   qs.set('run', run);

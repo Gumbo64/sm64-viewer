@@ -8,6 +8,7 @@ import {
   getFacetVolumeInfo,
   kindCategory,
   kindColor,
+  replayM64Url,
 } from './api';
 import FacetReplayButtons from './ReplayButtons';
 
@@ -461,7 +462,7 @@ export default function Oss2AtlasExplorer({
                       ) : (
                         <span className="oss2-muted">unvisited</span>
                       )}
-                      {run && node.stats?.replays?.enter_cell && (
+                      {run && node.stats?.replays?.enter_cell && replayM64Url(run, node.stats.replays.enter_cell.id) && (
                         <button
                           className="oss2-replay-mini"
                           title={`Replay entering ${node.name} (f${node.stats.replays.enter_cell.frames})`}
@@ -476,7 +477,7 @@ export default function Oss2AtlasExplorer({
                           ▶
                         </button>
                       )}
-                      {run && node.stats?.replays?.leave_cell && (
+                      {run && node.stats?.replays?.leave_cell && replayM64Url(run, node.stats.replays.leave_cell.id) && (
                         <button
                           className="oss2-replay-mini leave"
                           title={`Replay leaving ${node.name} (f${node.stats.replays.leave_cell.frames})`}

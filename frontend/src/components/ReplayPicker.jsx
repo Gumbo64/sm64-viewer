@@ -347,8 +347,8 @@ export default function ReplayPicker({ onFile, onUrl, onTree, onOss, onOss2, onR
             </button>
           )}
           {onOss2 && (
-            <button className="toggle" onClick={onOss2} title="OSS2 Atlas-Directive 3D Live Visualizer & Full Atlas Explorer">
-              Atlas Live (oss2) ▸
+            <button className="toggle" onClick={onOss2} title="OSS2 Atlas Explorer & 3D map: real search atlases (stages/facets) and Go-Explore runs. Live from oss2_viz_server when running locally, a bundled snapshot otherwise">
+              OSS2 Atlas ▸
             </button>
           )}
           {onRoutes && (
