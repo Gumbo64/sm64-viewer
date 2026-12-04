@@ -17,7 +17,7 @@ can also open your own replay files.
 **Open it: <https://gumbo64.github.io/sm64-viewer/?oss2=1>**, or press
 **OSS2 Atlas ▸** on the start page.
 
-[OSS2](https://github.com/Gumbo64/sm64-AI-binds/tree/obrrt-v2) is the
+[OSS2](https://github.com/Gumbo64/sm64-AI-binds) is the
 sm64-AI-binds search engine: a JSON **Atlas** splits a run into stages, and a
 Go-Explore archive of game states, sorted into cells by **Facets**, grows
 toward the goal. The explorer shows it in the browser:
@@ -47,8 +47,8 @@ snapshot.
 
 The engine, the atlases and the notes on using OSS2 for MuJoCo, robotics and
 other simulators are in
-[Gumbo64/sm64-AI-binds](https://github.com/Gumbo64/sm64-AI-binds/tree/obrrt-v2)
-(branch `obrrt-v2`).
+[Gumbo64/sm64-AI-binds](https://github.com/Gumbo64/sm64-AI-binds)
+(`master`).
 
 ## You need a ROM
 
