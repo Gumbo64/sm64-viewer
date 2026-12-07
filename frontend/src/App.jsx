@@ -11,6 +11,7 @@ import RoutesView from './routes/RoutesView';
 import ArView from './ar/ArView';
 import EvoView from './evo/EvoView';
 import DeltaView from './delta/DeltaView';
+import { deltaStateToQuery, readDeltaState } from './delta/deltaState';
 import EmbedPlayer from './delta/EmbedPlayer';
 import { savePending, takePending } from './lib/pending';
 import { regionsFor } from './lib/regions';
@@ -89,7 +90,7 @@ function Main() {
     if (q.get('back') === 'routes') return { back: 'routes', routes: q.get('routes') ?? '', leg: q.get('leg') ?? undefined };
     if (q.get('back') === 'oss') return { back: 'oss', oss: q.get('oss') ?? '', q: q.get('q') ?? undefined, zone: q.get('zone') ?? undefined, node: q.get('node') ?? undefined };
     if (q.get('back') === 'oss2') return { back: 'oss2', oss2: q.get('oss2') || '1', page: q.get('page') ?? undefined, level: q.get('level') ?? undefined, area: q.get('area') ?? undefined, facet: q.get('facet') ?? undefined };
-    if (q.get('back') === 'delta') return { back: 'delta', delta: '1' };
+    if (q.get('back') === 'delta') return { back: 'delta', ...deltaStateToQuery(readDeltaState(q)) };
     return null;
   });
 
@@ -121,7 +122,7 @@ function Main() {
     [stored],
   );
 
-  const loadUrl = useCallback(async (url, start0 = 0, title, from, asked) => {
+  const loadUrl = useCallback(async (url, start0 = 0, title, from, asked, land0) => {
     setError(null);
     try {
       const r = await fetch(url);
@@ -132,7 +133,14 @@ function Main() {
       if (from) setBackTo(from);
       const got = await start(rep, { frame: start0, speed: 1, playing: true }, asked);
       // The link keeps the version it asked for (or the file names), not a fallback.
-      setQuery({ m64: url, start: start0 || undefined, version: got.wanted ?? got.version, ...back });
+      setQuery({
+        m64: url,
+        start: start0 || undefined,
+        land: land0 > 0 ? land0 : undefined,
+        title: title || undefined,
+        version: got.wanted ?? got.version,
+        ...back,
+      });
     } catch (e) {
       setError(`Couldn't load ${url}: ${e.message ?? e}`);
     }
@@ -156,7 +164,17 @@ function Main() {
         }
       } else {
         const q = new URLSearchParams(window.location.search);
-        if (q.get('m64')) await loadUrl(q.get('m64'), Number(q.get('start')) || 0, q.get('title') || undefined, undefined, q.get('version'));
+        const landParam = q.get('land');
+        if (q.get('m64')) {
+          await loadUrl(
+            q.get('m64'),
+            Number(q.get('start')) || 0,
+            q.get('title') || undefined,
+            undefined,
+            q.get('version'),
+            landParam != null ? Number(landParam) : undefined,
+          );
+        }
       }
       setBooting(false);
     })();
@@ -444,8 +462,12 @@ export default function App() {
     const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
     return (
       <DeltaView
-        initialStarKey={q.get('star') || ''}
-        onOpenSolo={({ file, version, start, land, title }) => {
+        initialState={readDeltaState(q)}
+        onStateChange={(s) => setQuery(deltaStateToQuery(s))}
+        onOpenSolo={({ file, version, start, land, title, deltaState }) => {
+          const deltaParams = deltaStateToQuery(deltaState);
+          // Sync current history entry before navigating so browser Back also restores exact options.
+          setQuery(deltaParams);
           const dest = new URL(window.location.href);
           dest.search = '';
           dest.searchParams.set('m64', `${base}replays/${file}`);
@@ -454,7 +476,9 @@ export default function App() {
           if (land != null && land > 0) dest.searchParams.set('land', String(land));
           if (title) dest.searchParams.set('title', title);
           dest.searchParams.set('back', 'delta');
-          dest.searchParams.set('delta', '1');
+          for (const [k, v] of Object.entries(deltaParams)) {
+            if (v !== undefined && v !== null) dest.searchParams.set(k, String(v));
+          }
           window.location.href = dest.toString();
         }}
         onBack={() => {

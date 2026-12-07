@@ -69,18 +69,36 @@ test(
       assert.match(bodyText, /-9f/, 'Should show CCM:S3 -9f unmerged win');
       assert.match(bodyText, /Grand Star/, 'Should include Grand Star (#121)');
 
-      // 2. Test Merged / Unmerged / Both filters
-      await page.getByTestId('filter-merged').click();
-      assert.equal(await page.locator('.unmerged-section').count(), 0, 'Merged Only hides unmerged pool');
-      assert.equal(await rows.count(), 121, 'Merged Only keeps all 121 stars');
+      // 2. Verify clean layout: no old pill filter buttons, no Cum Δ column, new No-Dialog / Version / Optimised columns,
+      //    Unmerged table is underneath the main 121-star table, and column-header sorting works!
+      assert.equal(await page.locator('[data-testid="filter-both"], [data-testid="filter-merged"], [data-testid="filter-unmerged"]').count(), 0, 'Old view-mode filter buttons should be removed');
+      const headerTexts = await page.locator('[data-testid="star-delta-table"] thead th').allInnerTexts();
+      assert.ok(!headerTexts.some((t) => /Cum/i.test(t)), `Cum Δ column should be removed, got ${headerTexts}`);
+      assert.ok(headerTexts.some((t) => /No-Dialog/i.test(t)), 'No-Dialog Δ column should be present');
+      assert.ok(headerTexts.some((t) => /Version/i.test(t)), 'Version Δ column should be present');
+      assert.ok(headerTexts.some((t) => /Optimised/i.test(t)), 'Optimised Δ column should be present');
 
-      await page.getByTestId('filter-unmerged').click();
-      assert.equal(await page.locator('.unmerged-section').count(), 1, 'Unmerged Wins shows pool table');
-      const unmStarCount = await rows.count();
-      assert.ok(unmStarCount >= 10 && unmStarCount < 40, `Expected filtered unmerged stars, got ${unmStarCount}`);
+      // Unmerged section must appear underneath the main 121-star table
+      const isUnmergedBelow = await page.evaluate(() => {
+        const stars = document.querySelector('.stars-section');
+        const unm = document.querySelector('.unmerged-section');
+        return Boolean(stars && unm && (stars.compareDocumentPosition(unm) & Node.DOCUMENT_POSITION_FOLLOWING));
+      });
+      assert.ok(isUnmergedBelow, 'Unmerged Verified Wins section must be underneath the main 121-star table');
 
-      await page.getByTestId('filter-both').click();
-      assert.equal(await rows.count(), 121, 'Both restores all 121 rows');
+      // Column-header sorting: Optimised Δ desc -> THI:0x40 (+132f) first; toggle asc -> THI:0x20 (-31f) first
+      await page.getByTestId('sort-col-optimised').click();
+      assert.equal(await rows.first().getAttribute('data-star-key'), 'THI:0x40', 'Optimised Δ desc should put THI:0x40 first');
+      await page.getByTestId('sort-col-optimised').click();
+      assert.equal(await rows.first().getAttribute('data-star-key'), 'THI:0x20', 'Optimised Δ asc should put THI:0x20 first');
+      // Version Δ desc -> COTMC:0x01 (+82f) first; toggle asc -> JRB:0x10 (-111f) first
+      await page.getByTestId('sort-col-version').click();
+      assert.equal(await rows.first().getAttribute('data-star-key'), 'COTMC:0x01', 'Version Δ desc should put COTMC:0x01 first');
+      await page.getByTestId('sort-col-version').click();
+      assert.equal(await rows.first().getAttribute('data-star-key'), 'JRB:0x10', 'Version Δ asc should put JRB:0x10 first');
+      // Reset sort back to run order
+      await page.getByTestId('sort-col-index').click();
+      assert.equal(await rows.first().getAttribute('data-star-key'), 'VCUTM:0x01', 'Index asc should restore #1 VCUTM:0x01 first');
 
       // 3. Load BOTH JP and US ROMs from the topbar buttons
       console.log('[3] Loading JP & US ROMs');
@@ -392,12 +410,60 @@ test(
       assert.equal(thiEnd.R.hp, 2176);
       assert.ok(thiDriftR < 0.5, `THI Merged JP drifted ${thiDriftR.toFixed(2)}u`);
 
-      // 9. Click an individual replay button (▶ US) and verify solo viewer opens cleanly with ← Delta back button!
-      console.log('[9] Opening solo US replay...');
-      await page.getByTestId('solo-us-VCUTM:0x01').click();
+      // 9. Select custom Delta options (search + column header sort + DualPlayer star/pair/speed), open solo replay,
+      //    and verify BOTH ← Delta AND Browser Back return to the Delta Viewer with every option preserved!
+      console.log('[9] Testing Back button round-trip (← Delta + Browser Back) with custom options...');
+      await page.locator('.delta-search').fill('THI');
+      await page.getByTestId('sort-col-optimised').click(); // desc
+      await page.locator('.dual-transport button', { hasText: '2×' }).click();
+
+      // Open Left pane (Unmerged THI) solo from DualPlayer
+      await page.locator('[data-pane="left"] button', { hasText: '▶ Solo' }).click();
       await page.locator('.viewer .hud').waitFor({ timeout: 30_000 });
-      const backBtnText = await page.locator('.viewer .topbar button').first().innerText();
-      assert.equal(backBtnText.trim(), '← Delta', 'Solo viewer opened from Delta should show ← Delta back button');
+      const backBtn = page.locator('.viewer .topbar button').first();
+      assert.equal((await backBtn.innerText()).trim(), '← Delta', 'Solo viewer opened from Delta should show ← Delta back button');
+
+      const assertDeltaOptionsPreserved = async (via) => {
+        await page.locator('[data-testid="star-delta-table"] tbody tr').first().waitFor({ timeout: 30_000 });
+        assert.equal(await page.locator('.delta-search').inputValue(), 'THI', `${via}: Search input should keep "THI"`);
+        assert.equal(
+          await page.getByTestId('sort-col-optimised').locator('..').getAttribute('aria-sort'),
+          'descending',
+          `${via}: Optimised Δ column should stay sorted descending`,
+        );
+        assert.equal(
+          await page.locator('[data-testid="star-delta-table"] tbody tr').first().getAttribute('data-star-key'),
+          'THI:0x40',
+          `${via}: Filtered+sorted top row should still be THI:0x40`,
+        );
+        await page.locator('.dual-panel').waitFor({ timeout: 15_000 });
+        const dualTitle = await page.locator('.dual-title').innerText();
+        assert.match(dualTitle, /THI:/, `${via}: DualPlayer should still be open on THI`);
+        assert.ok(
+          await page
+            .locator('.dual-pair-controls button', { hasText: /Unmerged .* vs JP/ })
+            .evaluate((el) => el.classList.contains('active')),
+          `${via}: DualPlayer pair should still be Unmerged vs JP`,
+        );
+        assert.ok(
+          await page
+            .locator('.dual-transport button', { hasText: '2×' })
+            .evaluate((el) => el.classList.contains('active')),
+          `${via}: DualPlayer speed should still be 2×`,
+        );
+      };
+
+      // 9a. In-app ← Delta button
+      await backBtn.click();
+      await assertDeltaOptionsPreserved('in-app ← Delta');
+      console.log('[9a] In-app ← Delta preserved all options!');
+
+      // 9b. Open solo again and test Browser Back button (history.back())
+      await page.locator('[data-pane="left"] button', { hasText: '▶ Solo' }).click();
+      await page.locator('.viewer .hud').waitFor({ timeout: 30_000 });
+      await page.goBack({ waitUntil: 'networkidle' });
+      await assertDeltaOptionsPreserved('browser Back');
+      console.log('[9b] Browser Back preserved all options!');
 
       // 10. Verify start page (ReplayPicker) has the Star Delta & Dual button + latest 129,340f master entry!
       await page.goto(base, { waitUntil: 'networkidle' });

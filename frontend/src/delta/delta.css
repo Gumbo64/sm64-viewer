@@ -528,6 +528,58 @@
   text-align: right;
   white-space: nowrap;
 }
+.delta-table th.sortable {
+  padding: 0;
+}
+.th-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  width: 100%;
+  padding: 0.55rem 0.65rem;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  color: inherit;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.delta-table th.num .th-sort-btn {
+  justify-content: flex-end;
+}
+.th-sort-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+}
+.th-sort-btn.active {
+  color: var(--accent);
+}
+.sort-arrow {
+  font-size: 0.65rem;
+  opacity: 0.35;
+}
+.th-sort-btn:hover .sort-arrow,
+.th-sort-btn.active .sort-arrow {
+  opacity: 1;
+}
+.ver-chip {
+  background: rgba(148, 163, 184, 0.14);
+  border-color: rgba(148, 163, 184, 0.35);
+  color: #cbd5e1;
+}
+.ver-chip.pos-fast {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.35);
+  color: #7dd3fc;
+}
+.ver-chip.pos-slow {
+  background: rgba(192, 132, 252, 0.14);
+  border-color: rgba(192, 132, 252, 0.38);
+  color: #e9d5ff;
+}
 
 .star-cell-main {
   display: flex;

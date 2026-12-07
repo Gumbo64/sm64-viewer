@@ -164,10 +164,12 @@ export default function DualPlayer({
   star,
   initialPair = 'jp-us',
   initialUnmergedId = null,
+  initialSpeed = 1,
   storedRoms,
   romRevision,
   onRequestAddRom,
   onOpenSolo,
+  onOptionsChange,
   onClose,
 }) {
   const unmergedById = useMemo(() => {
@@ -324,8 +326,14 @@ export default function DualPlayer({
   const [leftPrewarm, setLeftPrewarm] = useState(null);
   const [rightPrewarm, setRightPrewarm] = useState(null);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [speed, setSpeed] = useState(1);
+  const [speed, setSpeed] = useState(initialSpeed);
   const [audioSlot, setAudioSlot] = useState(null);
+
+  const onOptionsChangeRef = useRef(onOptionsChange);
+  onOptionsChangeRef.current = onOptionsChange;
+  useEffect(() => {
+    onOptionsChangeRef.current?.({ pair, unmergedId: unmId, speed });
+  }, [pair, unmId, speed]);
   const [activeEventIdx, setActiveEventIdx] = useState(null);
   const [dragRel, setDragRel] = useState(null);
   const [barrierActive, setBarrierActive] = useState(false);

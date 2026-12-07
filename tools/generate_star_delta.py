@@ -212,6 +212,51 @@ STAR_LABELS = {
     ("GRAND", "0x01"): "Grand Star (Bowser 3)",
 }
 
+# Non-dialog ROM-version mechanics and dialog-merge tech exceptions so that
+# `delta.gp == delta.version + delta.optimised` accurately separates JP-vs-US
+# ROM differences (dialogue, JRB no-box, RR flipped wall list) from true
+# movement / routing / tech optimizations (e.g., BBH:S1 Boo dialog merges).
+VERSION_DELTA_SPECS = {
+    ("JRB", "0x10"): {
+        "mode": "all_gp",
+        "note": "JP skips the JRB stone-pillar star box & spawn cutscene (-101f cutscene, -10f boxless grab)",
+    },
+    ("RR", "0x08"): {
+        "mode": "fixed",
+        "value": 29,
+        "note": "JP flipped wall-list order blocks the US wall-clip shortcut (+29f ROM geometry)",
+    },
+    ("BBH", "0x01"): {
+        "mode": "fixed",
+        "value": -8,
+        "note": "JP Boo/Big Boo text is ~8f faster; the +94f extra dialog time is unmerged Boo pairs (optimisation gap)",
+    },
+    ("COTMC", "0x01"): {
+        "mode": "dialog",
+        "note": "JP lacks BUGFIX_DIALOG_TIME_STOP: mandatory Metal Cap switch DIALOG_011 freezes Mario (+82f)",
+    },
+    ("SSL", "0x08"): {
+        "mode": "dialog",
+        "note": "JP Eyerok intro/defeat text is much shorter than US",
+    },
+    ("BOB", "0x01"): {
+        "mode": "dialog",
+        "note": "JP King Bob-omb dialog is shorter than US",
+    },
+    ("CCM", "0x10"): {
+        "mode": "dialog",
+        "note": "JP Snowman's Lost His Head dialogs are longer than US",
+    },
+    ("WF", "0x01"): {
+        "mode": "dialog",
+        "note": "JP Whomp King intro/defeat dialogs are longer than US",
+    },
+    ("GRAND", "0x01"): {
+        "mode": "dialog",
+        "note": "JP Bowser 3 final dialog is longer than US",
+    },
+}
+
 # Verified unmerged candidates to inspect, verify from Frame 0, and include if strictly faster than master.
 UNMERGED_SPECS = [
     {
@@ -425,7 +470,13 @@ def replay_full_trace(path: Path, forced_rom: str | None = None, record_trace: b
             py[cur_f] = pos[1]
             pz[cur_f] = pos[2]
             acts[cur_f] = act
-            ts_arr[cur_f] = 1 if (st.time_stop != 0 or st.dialog >= 0) else 0
+            # Count frames where Mario is actually frozen in dialog / time-stop cutscene
+            # (TIME_STOP_MARIO_AND_DOORS = 0x08, or Mario in ACT_GROUP_CUTSCENE = 0x100 with active dialog/time_stop).
+            # Excludes non-freezing TIME_STOP_DIALOG/ALL_OBJECTS frames where Mario is still moving (e.g. VCUTM dive).
+            mario_ts = ((st.time_stop & 0x08) != 0) or (
+                ((act & 0x000001C0) == 0x00000100) and (st.dialog >= 0 or st.time_stop != 0)
+            )
+            ts_arr[cur_f] = 1 if mario_ts else 0
             dlg_arr[cur_f] = int(st.dialog) if st.dialog >= 0 else -1
             lv_arr[cur_f] = lv
             tr_arr[cur_f] = 1 if st.transition else 0
@@ -934,6 +985,10 @@ def main():
     print("[3/4] Computing per-star deltas and frame-exact divergence moments (1..121)...")
     stars_out = []
     tot_gp_delta = 0
+    tot_dialog_delta = 0
+    tot_no_dialog_delta = 0
+    tot_version_delta = 0
+    tot_opt_delta = 0
     tot_sel_pad = 0
     tot_hub_delta = 0
     tot_exit_delta = 0
@@ -972,6 +1027,42 @@ def main():
             tot_exit_delta += d_exit
 
         div = compute_visit_divergence(jv, jp["trace"], uv, us["trace"], "JP", "US", align_mode="spawn")
+
+        d_dialog = int(div["time_stop_a"] - div["time_stop_b"])
+        d_no_dialog = (d_gp - d_dialog) if d_gp is not None else None
+
+        vspec = VERSION_DELTA_SPECS.get(key)
+        if d_gp is None:
+            d_version = None
+            d_opt = None
+            version_note = ""
+        elif vspec is not None:
+            if vspec["mode"] == "all_gp":
+                d_version = d_gp
+            elif vspec["mode"] == "fixed":
+                d_version = int(vspec["value"])
+            else:
+                d_version = d_dialog
+            d_opt = d_gp - d_version
+            version_note = vspec["note"]
+        else:
+            d_version = d_dialog
+            d_opt = d_gp - d_version
+            if d_version != 0:
+                if jv["load_frame"] is None and d_version in (11, 12):
+                    version_note = f"JP 100-coin star-get dance/dialog ({d_version:+d}f vs US)"
+                else:
+                    version_note = f"JP vs US dialog/cutscene length ({d_version:+d}f)"
+            else:
+                version_note = ""
+
+        tot_dialog_delta += d_dialog
+        if d_no_dialog is not None:
+            tot_no_dialog_delta += d_no_dialog
+        if d_version is not None:
+            tot_version_delta += d_version
+        if d_opt is not None:
+            tot_opt_delta += d_opt
 
         stars_out.append({
             "index": idx,
@@ -1012,6 +1103,11 @@ def main():
             "delta": {
                 "cumulative": d_cum,
                 "gp": d_gp,
+                "dialog": d_dialog,
+                "no_dialog": d_no_dialog,
+                "version": d_version,
+                "optimised": d_opt,
+                "version_note": version_note,
                 "sel": d_sel,
                 "hub": d_hub,
                 "exit": d_exit,
@@ -1173,6 +1269,10 @@ def main():
             "grand_star_delta": jp["grand_star_frame"] - us["grand_star_frame"],
             "star_120_delta": jp["visits"][119]["star_frame"] - us["visits"][119]["star_frame"],
             "gp_delta": tot_gp_delta,
+            "dialog_delta": tot_dialog_delta,
+            "no_dialog_delta": tot_no_dialog_delta,
+            "version_delta": tot_version_delta,
+            "optimised_delta": tot_opt_delta,
             "sel_pad_total": tot_sel_pad,
             "hub_delta": tot_hub_delta,
             "exit_delta": tot_exit_delta,
