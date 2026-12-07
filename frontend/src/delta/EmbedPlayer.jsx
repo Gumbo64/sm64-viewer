@@ -23,7 +23,9 @@ function postParent(msg) {
  *      awaits p.ensureHeadless() so the headless seek worker also loads its
  *      WASM into memory before the sibling iframe touches IndexedDB.
  *   3. Posts { type: 'sm64-embed-ready', slot, version, total } to parent.
- *   4. Responds to { type: 'sm64-cmd', slot, cmd, ... } lockstep commands.
+ *   4. Uses fast Uint32Array raw-delta checkpoints every 30f across the active
+ *      visit window (pre-warmed silently in the background when idle) and
+ *      executes parent-driven `stepTo` commands for 0-frame L/R lockstep.
  */
 export default function EmbedPlayer() {
   const q = new URLSearchParams(window.location.search);
@@ -32,6 +34,8 @@ export default function EmbedPlayer() {
   const wantedVersion = q.get('version') === 'jp' ? 'jp' : 'us';
   const startFrame = Math.max(0, Number(q.get('start')) || 0);
   const startLand = q.get('land') != null ? Math.max(0, Number(q.get('land')) || 0) : null;
+  const initVStart = q.get('vstart') != null ? Math.max(0, Number(q.get('vstart')) || 0) : null;
+  const initVEnd = q.get('vend') != null ? Math.max(0, Number(q.get('vend')) || 0) : null;
   const label = q.get('label') || '';
 
   const containerRef = useRef(null);
@@ -41,6 +45,7 @@ export default function EmbedPlayer() {
   const lastPostRef = useRef(0);
   const prevSeekingRef = useRef(false);
   const prevPlayingRef = useRef(false);
+  const audioOnRef = useRef(false);
 
   const [status, setStatus] = useState('loading'); // 'loading' | 'missing-rom' | 'ready' | 'error'
   const [errorMsg, setErrorMsg] = useState('');
@@ -50,6 +55,35 @@ export default function EmbedPlayer() {
   useEffect(() => {
     let cancelled = false;
     let player = null;
+
+    function emitStateToParent(v, force = false) {
+      if (!v) return;
+      const now = performance.now();
+      const stateTransition = v.seeking !== prevSeekingRef.current || v.playing !== prevPlayingRef.current;
+      const justFinishedSeek = prevSeekingRef.current && !v.seeking;
+      prevSeekingRef.current = v.seeking;
+      prevPlayingRef.current = v.playing;
+      if (force || stateTransition || justFinishedSeek || now - lastPostRef.current >= 25) {
+        lastPostRef.current = now;
+        postParent({
+          type: 'sm64-embed-state',
+          slot,
+          frame: v.frame,
+          total: v.total,
+          playing: v.playing,
+          seeking: v.seeking,
+          seekTarget: v.seekTarget,
+          speed: v.speed,
+          version: player?.get_version?.() ?? wantedVersion,
+          pos: v.state?.pos ?? null,
+          stars: v.state?.numStars ?? 0,
+          coins: v.state?.coins ?? 0,
+          levelNum: v.state?.levelNum ?? 0,
+          areaIndex: v.state?.areaIndex ?? 0,
+          trailSize: player?.trail?.size ?? 0,
+        });
+      }
+    }
 
     async function boot() {
       if (!m64Url) {
@@ -84,33 +118,17 @@ export default function EmbedPlayer() {
             resumeAfterSeekRef.current = false;
             playerRef.current?.play();
           }
-          const now = performance.now();
-          const stateTransition = v.seeking !== prevSeekingRef.current || v.playing !== prevPlayingRef.current;
-          prevSeekingRef.current = v.seeking;
-          prevPlayingRef.current = v.playing;
-          if (stateTransition || now - lastPostRef.current >= 33) {
-            lastPostRef.current = now;
-            postParent({
-              type: 'sm64-embed-state',
-              slot,
-              frame: v.frame,
-              total: v.total,
-              playing: v.playing,
-              seeking: v.seeking,
-              seekTarget: v.seekTarget,
-              speed: v.speed,
-              version: player?.get_version?.() ?? wantedVersion,
-              pos: v.state?.pos ?? null,
-              stars: v.state?.numStars ?? 0,
-              coins: v.state?.coins ?? 0,
-              levelNum: v.state?.levelNum ?? 0,
-              areaIndex: v.state?.areaIndex ?? 0,
-            });
-          }
+          emitStateToParent(v, false);
         };
 
         player = new Player(pads, onChange);
-        const safeCtrl = enhancePlayer(player, { checkpointEvery: 60, rawMaxSpan: 3500 });
+        const safeCtrl = enhancePlayer(player, {
+          checkpointEvery: 30,
+          rawMaxSpan: 3500,
+          onPrewarm: (info) => {
+            postParent({ type: 'sm64-embed-prewarm', slot, ...info });
+          },
+        });
         safeCtrl.setSafeLand(startLand);
         safeCtrlRef.current = safeCtrl;
         playerRef.current = player;
@@ -137,12 +155,15 @@ export default function EmbedPlayer() {
           return;
         }
 
-        window.__sm64Embed = { player, slot, version: got };
+        window.__sm64Embed = { player, safeCtrl, slot, version: got };
         setStatus('ready');
         postParent({ type: 'sm64-embed-ready', slot, version: got, total: pads.length });
 
         if (startFrame > 0) {
           player.seek(Math.min(startFrame, pads.length));
+        }
+        if (initVStart != null && initVEnd != null && initVEnd > initVStart) {
+          safeCtrl.setVisitWindow(initVStart, initVEnd);
         }
       } catch (e) {
         if (cancelled) return;
@@ -161,7 +182,7 @@ export default function EmbedPlayer() {
       playerRef.current = null;
       safeCtrlRef.current = null;
     };
-  }, [m64Url, slot, startFrame, startLand, wantedVersion]);
+  }, [m64Url, slot, startFrame, startLand, initVStart, initVEnd, wantedVersion]);
 
   useEffect(() => {
     const onMessage = (e) => {
@@ -186,6 +207,7 @@ export default function EmbedPlayer() {
         case 'pause':
           resumeAfterSeekRef.current = false;
           p.pause();
+          p.setAudio(false);
           break;
         case 'step': {
           resumeAfterSeekRef.current = false;
@@ -195,13 +217,90 @@ export default function EmbedPlayer() {
           else p.seek(Math.max(0, Math.min(p.pads.length, p.frame + d)));
           break;
         }
+        case 'stepTo': {
+          // Parent-driven lockstep frame advance: advances exact frames synchronously
+          // and immediately acknowledges so both panes stay 0-frame locked!
+          resumeAfterSeekRef.current = false;
+          p.pause();
+          const target = Math.max(0, Math.min(p.pads.length, Math.round(Number(m.frame) || 0)));
+          const delta = target - p.frame;
+          if (!p.seeking && delta > 0 && delta <= 8) {
+            p.setAudio(Boolean(audioOnRef.current && m.allowAudio));
+            for (let i = 0; i < delta; i++) {
+              if (p.ended) break;
+              p.advance();
+            }
+            if (p.frozen) p.frozen.hidden = true;
+            p.capture();
+            p.rendered = false;
+            p.dirty = false;
+            const snapshot = {
+              frame: p.frame,
+              total: p.pads.length,
+              playing: false,
+              speed: p.speed,
+              seeking: false,
+              seekTarget: null,
+              state: p.state,
+              pad: p.frame > 0 ? p.pads[p.frame - 1] : null,
+              events: p.events.slice(),
+            };
+            setView(snapshot);
+            postParent({
+              type: 'sm64-embed-state',
+              slot,
+              frame: p.frame,
+              total: p.pads.length,
+              playing: false,
+              seeking: false,
+              seekTarget: null,
+              speed: p.speed,
+              version: p.get_version?.() ?? wantedVersion,
+              pos: p.state?.pos ?? null,
+              stars: p.state?.numStars ?? 0,
+              coins: p.state?.coins ?? 0,
+              levelNum: p.state?.levelNum ?? 0,
+              areaIndex: p.state?.areaIndex ?? 0,
+              trailSize: p.trail?.size ?? 0,
+            });
+          } else if (delta !== 0) {
+            if (m.safeLand !== undefined) safeCtrlRef.current?.setSafeLand(m.safeLand);
+            p.seek(target);
+          }
+          break;
+        }
         case 'seek': {
           const target = Math.max(0, Math.min(p.pads.length, Math.round(Number(m.frame) || 0)));
           if (m.safeLand !== undefined) {
             safeCtrlRef.current?.setSafeLand(m.safeLand);
           }
+          if (m.visitStart != null && m.visitEnd != null) {
+            safeCtrlRef.current?.setVisitWindow(m.visitStart, m.visitEnd);
+          }
           p.pause();
+          p.setAudio(false);
           resumeAfterSeekRef.current = !!m.playAfter;
+          if (target === p.frame && !p.seeking) {
+            // Already at target: immediately notify parent so seek-barrier resolves cleanly.
+            postParent({
+              type: 'sm64-embed-state',
+              slot,
+              frame: p.frame,
+              total: p.pads.length,
+              playing: false,
+              seeking: false,
+              seekTarget: null,
+              speed: p.speed,
+              version: p.get_version?.() ?? wantedVersion,
+              pos: p.state?.pos ?? null,
+              stars: p.state?.numStars ?? 0,
+              coins: p.state?.coins ?? 0,
+              levelNum: p.state?.levelNum ?? 0,
+              areaIndex: p.state?.areaIndex ?? 0,
+              trailSize: p.trail?.size ?? 0,
+            });
+            break;
+          }
           const ok = p.seek(target);
           if (ok && !p.seeking && resumeAfterSeekRef.current) {
             resumeAfterSeekRef.current = false;
@@ -215,6 +314,7 @@ export default function EmbedPlayer() {
           break;
         }
         case 'audio':
+          audioOnRef.current = !!m.on;
           p.setAudio(!!m.on);
           break;
         default:
@@ -222,7 +322,7 @@ export default function EmbedPlayer() {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [slot]);
+  }, [slot, wantedVersion]);
 
   const posText = view?.state?.pos
     ? `${Math.round(view.state.pos[0])}, ${Math.round(view.state.pos[1])}, ${Math.round(view.state.pos[2])}`

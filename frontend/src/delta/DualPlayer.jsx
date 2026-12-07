@@ -3,6 +3,7 @@ import { VERSION_LABEL, VERSION_NAME } from '../lib/roms';
 
 const BASE = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 const DUAL_SPEEDS = [0.25, 0.5, 1, 2, 4];
+const FPS = 30;
 
 const EVENT_ICON = {
   selector_pad: '⏱',
@@ -37,8 +38,8 @@ function sampleCurve(curve, rel) {
   return { rel: best[0], dist: best[1], tsA: !!best[2], tsB: !!best[3], inpDiff: !!best[4] };
 }
 
-/** SVG divergence sparkline + dialog heatmap + event pins + live playhead. */
-function DivergenceBar({ div, currentRel, onSeekRel }) {
+/** SVG divergence sparkline + dialog heatmap + event pins + cached checkpoint line + live playhead. */
+function DivergenceBar({ div, currentRel, cachedFrac, onSeekRel }) {
   const visitLen = Math.max(1, div?.visit_len || 1);
   const events = div?.events || [];
   const maxD = Math.max(100, Math.min(2000, div?.max_pos_dist || 100));
@@ -74,6 +75,7 @@ function DivergenceBar({ div, currentRel, onSeekRel }) {
   }, [div?.curve, visitLen, maxD]);
 
   const headX = Math.max(0, Math.min(W, (currentRel / visitLen) * W));
+  const cacheW = Math.max(0, Math.min(W, (cachedFrac || 0) * W));
 
   const handleClick = (e) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -82,7 +84,10 @@ function DivergenceBar({ div, currentRel, onSeekRel }) {
   };
 
   return (
-    <div className="div-spark-wrap" title="Divergence timeline (amber/red = 3D position gap, purple = dialog/time-stop mismatch). Click anywhere to seek both replays.">
+    <div
+      className="div-spark-wrap"
+      title="Divergence timeline (amber/red = 3D position gap, purple = dialog/time-stop mismatch, emerald bottom bar = cached 30f raw save states). Click anywhere to seek both replays in lockstep."
+    >
       <svg
         className="div-spark-svg"
         viewBox={`0 0 ${W} ${H}`}
@@ -138,6 +143,8 @@ function DivergenceBar({ div, currentRel, onSeekRel }) {
                     : '#38bdf8';
           return <line key={i} x1={x} y1="0" x2={x} y2={H} stroke={col} strokeWidth="2" strokeOpacity="0.85" />;
         })}
+        {/* Cached 30f save-state progress underline */}
+        {cacheW > 0 && <rect x="0" y={H - 3} width={cacheW} height="3" fill="#4ade80" fillOpacity="0.75" />}
         {/* Live playhead */}
         <line x1={headX} y1="0" x2={headX} y2={H} stroke="#ffffff" strokeWidth="2.5" />
       </svg>
@@ -146,9 +153,11 @@ function DivergenceBar({ div, currentRel, onSeekRel }) {
 }
 
 /**
- * Side-by-side dual WASM player with sequential boot handshake (zero IndexedDB
- * ROM race), lockstep transport controls, live divergence highlighter, and
- * clickable jump-to-divergence pills.
+ * Side-by-side dual WASM player with:
+ * - Sequential boot handshake (zero IndexedDB ROM race),
+ * - Single parent-driven master lockstep clock (0-frame L/R drift at every speed!),
+ * - Dense 30-frame raw-delta save-state pre-warming along the visit timeline,
+ * - Live divergence highlighter & clickable jump-to-divergence pills.
  */
 export default function DualPlayer({
   data,
@@ -175,7 +184,6 @@ export default function DualPlayer({
   const [pair, setPair] = useState(initialPair);
   const [unmId, setUnmId] = useState(initialUnmergedId || starUnmerged[0]?.id || null);
 
-  // Keep pair & unmId valid when the user clicks a different star in the table.
   useEffect(() => {
     const nextUnm =
       initialUnmergedId && starUnmerged.some((u) => u.id === initialUnmergedId)
@@ -194,7 +202,6 @@ export default function DualPlayer({
     [starUnmerged, unmId],
   );
 
-  // Resolve Left & Right replay specs + divergence object for the active pair.
   const config = useMemo(() => {
     if (!star) return null;
     const jpFile = `${BASE}replays/${data.jp_master.file}`;
@@ -289,41 +296,79 @@ export default function DualPlayer({
   const leftMountKey = config ? `${config.left.fileRel}::${config.left.version}::${romRevision}` : '';
   const rightMountKey = config ? `${config.right.fileRel}::${config.right.version}::${romRevision}` : '';
 
-  // Keep the initial start frame frozen per iframe mount so switching stars on
-  // the SAME pair doesn't change the iframe `src` (we seek via postMessage instead!).
-  const leftInitStartRef = useRef({ key: '', start: 0, land: 0 });
+  const visitLen = Math.max(1, config?.div?.visit_len || 1);
+
+  const leftInitStartRef = useRef({ key: '', start: 0, land: 0, vend: 0 });
   if (config && leftInitStartRef.current.key !== leftMountKey) {
-    leftInitStartRef.current = { key: leftMountKey, start: config.left.alignFrame, land: config.left.safeLand };
+    leftInitStartRef.current = {
+      key: leftMountKey,
+      start: config.left.alignFrame,
+      land: config.left.safeLand,
+      vend: config.left.alignFrame + visitLen,
+    };
   }
-  const rightInitStartRef = useRef({ key: '', start: 0, land: 0 });
+  const rightInitStartRef = useRef({ key: '', start: 0, land: 0, vend: 0 });
   if (config && rightInitStartRef.current.key !== rightMountKey) {
-    rightInitStartRef.current = { key: rightMountKey, start: config.right.alignFrame, land: config.right.safeLand };
+    rightInitStartRef.current = {
+      key: rightMountKey,
+      start: config.right.alignFrame,
+      land: config.right.safeLand,
+      vend: config.right.alignFrame + visitLen,
+    };
   }
 
-  const [leftStatus, setLeftStatus] = useState('booting'); // 'booting' | 'ready' | 'missing-rom' | 'error'
-  const [rightStatus, setRightStatus] = useState('waiting'); // 'waiting' | 'booting' | 'ready' | 'missing-rom' | 'error'
+  const [leftStatus, setLeftStatus] = useState('booting');
+  const [rightStatus, setRightStatus] = useState('waiting');
   const [leftState, setLeftState] = useState(null);
   const [rightState, setRightState] = useState(null);
+  const [leftPrewarm, setLeftPrewarm] = useState(null);
+  const [rightPrewarm, setRightPrewarm] = useState(null);
+  const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
-  const [audioSlot, setAudioSlot] = useState(null); // null | 'left' | 'right'
+  const [audioSlot, setAudioSlot] = useState(null);
   const [activeEventIdx, setActiveEventIdx] = useState(null);
   const [dragRel, setDragRel] = useState(null);
+  const [barrierActive, setBarrierActive] = useState(false);
+
+  // Refs for parent-driven lockstep clock & seek barrier
+  const leftStateRef = useRef(null);
+  const rightStateRef = useRef(null);
+  const leftStatusRef = useRef('booting');
+  const rightStatusRef = useRef('waiting');
+  const configRef = useRef(config);
+  const speedRef = useRef(speed);
+  const audioSlotRef = useRef(audioSlot);
+  const isPlayingRef = useRef(isPlaying);
+  const wasPlayingBeforeDragRef = useRef(false);
+  // Master expected relative frame during lockstep stepping / seeking
+  const targetRelRef = useRef(0);
   const barrierRef = useRef(null); // { leftTarget, rightTarget, playAfter } | null
+
+  leftStateRef.current = leftState;
+  rightStateRef.current = rightState;
+  leftStatusRef.current = leftStatus;
+  rightStatusRef.current = rightStatus;
+  configRef.current = config;
+  speedRef.current = speed;
+  audioSlotRef.current = audioSlot;
+  isPlayingRef.current = isPlaying;
 
   const leftHasRom = config ? storedRoms.includes(config.left.version) : false;
   const rightHasRom = config ? storedRoms.includes(config.right.version) : false;
 
-  // Reset Left status when Left's mount key changes.
   useEffect(() => {
     setLeftState(null);
+    setLeftPrewarm(null);
+    setIsPlaying(false);
     setLeftStatus(leftHasRom ? 'booting' : 'missing-rom');
   }, [leftMountKey, leftHasRom]);
 
-  // Sequential boot: Right waits until Left finishes booting (ready / missing-rom / error).
   const leftBootDone = leftStatus === 'ready' || leftStatus === 'missing-rom' || leftStatus === 'error';
 
   useEffect(() => {
     setRightState(null);
+    setRightPrewarm(null);
+    setIsPlaying(false);
     if (!rightHasRom) setRightStatus('missing-rom');
     else setRightStatus(leftBootDone ? 'booting' : 'waiting');
   }, [rightMountKey, rightHasRom]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -344,7 +389,6 @@ export default function DualPlayer({
     }
   }, []);
 
-  // Listen to messages from both embed iframes.
   useEffect(() => {
     const onMessage = (e) => {
       if (e.origin !== window.location.origin) return;
@@ -356,35 +400,134 @@ export default function DualPlayer({
         else if (m.type === 'sm64-embed-missing-rom') setLeftStatus('missing-rom');
         else if (m.type === 'sm64-embed-error') setLeftStatus('error');
         else if (m.type === 'sm64-embed-state') setLeftState(m);
+        else if (m.type === 'sm64-embed-prewarm') setLeftPrewarm(m);
       } else if (m.slot === 'right') {
         if (m.type === 'sm64-embed-ready') setRightStatus('ready');
         else if (m.type === 'sm64-embed-missing-rom') setRightStatus('missing-rom');
         else if (m.type === 'sm64-embed-error') setRightStatus('error');
         else if (m.type === 'sm64-embed-state') setRightState(m);
+        else if (m.type === 'sm64-embed-prewarm') setRightPrewarm(m);
       }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
   }, []);
 
-  // Lockstep seek-barrier: when both panes are seeking to a new relative frame,
-  // wait until BOTH finish seeking and land at their targets before resuming play.
+  // Lockstep seek-barrier: waits until BOTH mounted panes finish seeking and reach
+  // their exact target frames before resuming parent-driven lockstep playback.
   useEffect(() => {
     const b = barrierRef.current;
     if (!b) return;
-    const leftOk = leftStatus !== 'ready' || (leftState && !leftState.seeking && leftState.frame === b.leftTarget);
-    const rightOk = rightStatus !== 'ready' || (rightState && !rightState.seeking && rightState.frame === b.rightTarget);
-    if (leftOk && rightOk) {
+    const leftDone =
+      leftStatus === 'missing-rom' ||
+      leftStatus === 'error' ||
+      (leftStatus === 'ready' && leftState && !leftState.seeking && leftState.frame === b.leftTarget);
+    const rightDone =
+      rightStatus === 'missing-rom' ||
+      rightStatus === 'error' ||
+      (rightStatus === 'ready' && rightState && !rightState.seeking && rightState.frame === b.rightTarget);
+    if (leftDone && rightDone) {
       barrierRef.current = null;
+      setBarrierActive(false);
+      targetRelRef.current = b.rel;
       if (b.playAfter) {
-        sendCmd('all', { cmd: 'speed', speed });
-        sendCmd('all', { cmd: 'play' });
+        setIsPlaying(true);
       }
     }
-  }, [leftState, rightState, leftStatus, rightStatus, sendCmd, speed]);
+  }, [leftState, rightState, leftStatus, rightStatus]);
 
-  // When the user picks a different star while the SAME two iframes are already
-  // mounted & ready, seek them immediately to the new visit's aligned start!
+  // Single Parent-Driven Master Lockstep Clock (0-frame L/R drift at ALL speeds!)
+  useEffect(() => {
+    if (!isPlaying) return;
+    let rafId = 0;
+    let lastTime = null;
+    let debt = 0;
+    let inflightTarget = null; // rel frame we already sent `stepTo` for
+
+    const tick = (time) => {
+      if (!isPlayingRef.current) return;
+      const cfg = configRef.current;
+      if (!cfg) return;
+      const vLen = Math.max(1, cfg.div?.visit_len || 1);
+      const lReady = leftStatusRef.current === 'ready';
+      const rReady = rightStatusRef.current === 'ready';
+      const lSt = leftStateRef.current;
+      const rSt = rightStateRef.current;
+
+      // Pause clock cleanly while a seek barrier is active or either pane is seeking.
+      if (barrierRef.current || lSt?.seeking || rSt?.seeking) {
+        lastTime = time;
+        debt = 0;
+        inflightTarget = null;
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+
+      // If a previous lockstep stepTo is still waiting for either iframe's ACK, wait!
+      if (inflightTarget !== null) {
+        const lAck = !lReady || (lSt && lSt.frame === cfg.left.alignFrame + inflightTarget);
+        const rAck = !rReady || (rSt && rSt.frame === cfg.right.alignFrame + inflightTarget);
+        if (!lAck || !rAck) {
+          lastTime = time;
+          rafId = requestAnimationFrame(tick);
+          return;
+        }
+        targetRelRef.current = inflightTarget;
+        inflightTarget = null;
+      } else {
+        // Initialize masterRel from the ready pane(s)
+        const curL = lReady && lSt ? lSt.frame - cfg.left.alignFrame : null;
+        const curR = rReady && rSt ? rSt.frame - cfg.right.alignFrame : null;
+        const cur = curL != null && curR != null ? Math.min(curL, curR) : (curL ?? curR ?? 0);
+        targetRelRef.current = Math.max(0, Math.min(vLen, cur));
+      }
+
+      if (targetRelRef.current >= vLen) {
+        setIsPlaying(false);
+        return;
+      }
+
+      if (lastTime !== null) {
+        const dt = Math.min(0.1, (time - lastTime) / 1000);
+        debt += dt * FPS * speedRef.current;
+      }
+      lastTime = time;
+
+      const maxBatch = speedRef.current >= 4 ? 4 : speedRef.current >= 2 ? 2 : 1;
+      const steps = Math.min(maxBatch, Math.floor(debt));
+      if (steps >= 1) {
+        debt -= steps;
+        const nextRel = Math.min(vLen, targetRelRef.current + steps);
+        if (nextRel > targetRelRef.current) {
+          inflightTarget = nextRel;
+          const allowAudio = speedRef.current === 1 && steps === 1;
+          if (lReady) {
+            sendCmd('left', {
+              cmd: 'stepTo',
+              frame: cfg.left.alignFrame + nextRel,
+              safeLand: cfg.left.safeLand,
+              allowAudio: allowAudio && audioSlotRef.current === 'left',
+            });
+          }
+          if (rReady) {
+            sendCmd('right', {
+              cmd: 'stepTo',
+              frame: cfg.right.alignFrame + nextRel,
+              safeLand: cfg.right.safeLand,
+              allowAudio: allowAudio && audioSlotRef.current === 'right',
+            });
+          }
+        }
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [isPlaying, sendCmd]);
+
+  // When switching stars while the SAME two iframes stay mounted, seek them to the new visit!
   const lastStarSeekKeyRef = useRef('');
   useEffect(() => {
     if (!config) return;
@@ -392,26 +535,68 @@ export default function DualPlayer({
     if (lastStarSeekKeyRef.current === seekKey) return;
     lastStarSeekKeyRef.current = seekKey;
     setActiveEventIdx(null);
-    barrierRef.current = null;
+    setIsPlaying(false);
+    setLeftPrewarm(null);
+    setRightPrewarm(null);
+    targetRelRef.current = 0;
+    const vLen = Math.max(1, config.div?.visit_len || 1);
+    barrierRef.current = {
+      rel: 0,
+      leftTarget: config.left.alignFrame,
+      rightTarget: config.right.alignFrame,
+      playAfter: false,
+    };
+    setBarrierActive(true);
     if (leftStatus === 'ready') {
-      sendCmd('left', { cmd: 'seek', frame: config.left.alignFrame, safeLand: config.left.safeLand, playAfter: false });
+      sendCmd('left', {
+        cmd: 'seek',
+        frame: config.left.alignFrame,
+        safeLand: config.left.safeLand,
+        visitStart: config.left.alignFrame,
+        visitEnd: config.left.alignFrame + vLen,
+        playAfter: false,
+      });
     }
     if (rightStatus === 'ready') {
-      sendCmd('right', { cmd: 'seek', frame: config.right.alignFrame, safeLand: config.right.safeLand, playAfter: false });
+      sendCmd('right', {
+        cmd: 'seek',
+        frame: config.right.alignFrame,
+        safeLand: config.right.safeLand,
+        visitStart: config.right.alignFrame,
+        visitEnd: config.right.alignFrame + vLen,
+        playAfter: false,
+      });
     }
   }, [star?.key, config, activeUnmerged?.id, leftStatus, rightStatus, sendCmd]);
 
   if (!config) return null;
 
   const div = config.div;
-  const visitLen = Math.max(1, div.visit_len || 1);
   const leftRel = leftState ? leftState.frame - config.left.alignFrame : 0;
   const rightRel = rightState ? rightState.frame - config.right.alignFrame : 0;
   const currentRel = Math.max(0, Math.min(visitLen, leftState ? leftRel : rightRel));
 
-  const anySeeking = Boolean(leftState?.seeking || rightState?.seeking);
-  const anyPlaying = Boolean(leftState?.playing || rightState?.playing);
+  const anySeeking = Boolean(leftState?.seeking || rightState?.seeking || barrierActive);
   const anyReady = leftStatus === 'ready' || rightStatus === 'ready';
+
+  // Compute cached timeline save-state coverage across ready panes
+  const leftCacheFrac =
+    leftStatus !== 'ready'
+      ? 1
+      : leftPrewarm
+        ? Math.max(0, Math.min(1, (leftPrewarm.cachedThrough - config.left.alignFrame) / visitLen))
+        : 0;
+  const rightCacheFrac =
+    rightStatus !== 'ready'
+      ? 1
+      : rightPrewarm
+        ? Math.max(0, Math.min(1, (rightPrewarm.cachedThrough - config.right.alignFrame) / visitLen))
+        : 0;
+  const cachedFrac = anyReady ? Math.min(leftCacheFrac, rightCacheFrac) : 0;
+  const cachedStatesCount = Math.min(
+    leftStatus === 'ready' ? (leftPrewarm?.trailSize ?? leftState?.trailSize ?? 0) : Infinity,
+    rightStatus === 'ready' ? (rightPrewarm?.trailSize ?? rightState?.trailSize ?? 0) : Infinity,
+  );
 
   const liveDist =
     leftState && rightState && !anySeeking ? posDistance(leftState.pos, rightState.pos) : null;
@@ -424,21 +609,46 @@ export default function DualPlayer({
     const clamped = Math.max(0, Math.min(visitLen, Math.round(rel)));
     const leftTarget = config.left.alignFrame + clamped;
     const rightTarget = config.right.alignFrame + clamped;
-    barrierRef.current = { leftTarget, rightTarget, playAfter: !!playAfter };
-    sendCmd('left', { cmd: 'seek', frame: leftTarget, safeLand: config.left.safeLand, playAfter: false });
-    sendCmd('right', { cmd: 'seek', frame: rightTarget, safeLand: config.right.safeLand, playAfter: false });
+    setIsPlaying(false);
+    targetRelRef.current = clamped;
+    barrierRef.current = { rel: clamped, leftTarget, rightTarget, playAfter: !!playAfter };
+    setBarrierActive(true);
+    if (leftStatus === 'ready') {
+      sendCmd('left', { cmd: 'seek', frame: leftTarget, safeLand: config.left.safeLand, playAfter: false });
+    }
+    if (rightStatus === 'ready') {
+      sendCmd('right', { cmd: 'seek', frame: rightTarget, safeLand: config.right.safeLand, playAfter: false });
+    }
   };
 
   const togglePlay = () => {
-    if (anyPlaying) sendCmd('all', { cmd: 'pause' });
-    else {
-      sendCmd('all', { cmd: 'speed', speed });
-      sendCmd('all', { cmd: 'play' });
+    if (isPlaying) {
+      setIsPlaying(false);
+      sendCmd('all', { cmd: 'pause' });
+    } else {
+      // Snap both panes to exact lockstep if they ever differed before starting.
+      if (leftStatus === 'ready' && rightStatus === 'ready' && leftRel !== rightRel) {
+        seekBothRel(Math.min(leftRel, rightRel), true);
+      } else {
+        setIsPlaying(true);
+      }
     }
   };
 
   const stepBoth = (delta) => {
-    sendCmd('all', { cmd: 'step', delta });
+    setIsPlaying(false);
+    const nextRel = Math.max(0, Math.min(visitLen, currentRel + delta));
+    if (delta === 1 && !anySeeking && leftRel === rightRel) {
+      targetRelRef.current = nextRel;
+      if (leftStatus === 'ready') {
+        sendCmd('left', { cmd: 'stepTo', frame: config.left.alignFrame + nextRel, allowAudio: false });
+      }
+      if (rightStatus === 'ready') {
+        sendCmd('right', { cmd: 'stepTo', frame: config.right.alignFrame + nextRel, allowAudio: false });
+      }
+    } else {
+      seekBothRel(nextRel, false);
+    }
   };
 
   const changeSpeed = (s) => {
@@ -455,13 +665,12 @@ export default function DualPlayer({
 
   const jumpToEvent = (ev, idx) => {
     setActiveEventIdx(idx);
-    // Lead in by 30 frames (1 second) before the exact divergence moment so the user watches it happen!
     const leadRel = Math.max(0, ev.rel_frame - 30);
     seekBothRel(leadRel, false);
   };
 
-  const leftSrc = `${BASE}?embed=1&slot=left&m64=${encodeURIComponent(config.left.url)}&version=${config.left.version}&start=${leftInitStartRef.current.start}&land=${leftInitStartRef.current.land}&label=${encodeURIComponent(config.left.shortLabel)}`;
-  const rightSrc = `${BASE}?embed=1&slot=right&m64=${encodeURIComponent(config.right.url)}&version=${config.right.version}&start=${rightInitStartRef.current.start}&land=${rightInitStartRef.current.land}&label=${encodeURIComponent(config.right.shortLabel)}`;
+  const leftSrc = `${BASE}?embed=1&slot=left&m64=${encodeURIComponent(config.left.url)}&version=${config.left.version}&start=${leftInitStartRef.current.start}&land=${leftInitStartRef.current.land}&vstart=${leftInitStartRef.current.start}&vend=${leftInitStartRef.current.vend}&label=${encodeURIComponent(config.left.shortLabel)}`;
+  const rightSrc = `${BASE}?embed=1&slot=right&m64=${encodeURIComponent(config.right.url)}&version=${config.right.version}&start=${rightInitStartRef.current.start}&land=${rightInitStartRef.current.land}&vstart=${rightInitStartRef.current.start}&vend=${rightInitStartRef.current.vend}&label=${encodeURIComponent(config.right.shortLabel)}`;
 
   const gpDelta = div.len_a - div.len_b;
 
@@ -673,7 +882,12 @@ export default function DualPlayer({
 
       {/* Divergence Sparkline + Synced Scrubber */}
       <div className="dual-timeline-block">
-        <DivergenceBar div={div} currentRel={dragRel ?? currentRel} onSeekRel={(r) => seekBothRel(r, anyPlaying)} />
+        <DivergenceBar
+          div={div}
+          currentRel={dragRel ?? currentRel}
+          cachedFrac={cachedFrac}
+          onSeekRel={(r) => seekBothRel(r, isPlaying)}
+        />
         <input
           type="range"
           className="dual-scrubber"
@@ -681,16 +895,28 @@ export default function DualPlayer({
           max={visitLen}
           value={dragRel ?? currentRel}
           disabled={!anyReady}
+          onMouseDown={() => {
+            wasPlayingBeforeDragRef.current = isPlaying;
+            if (isPlaying) setIsPlaying(false);
+          }}
+          onTouchStart={() => {
+            wasPlayingBeforeDragRef.current = isPlaying;
+            if (isPlaying) setIsPlaying(false);
+          }}
           onChange={(e) => setDragRel(Number(e.target.value))}
           onMouseUp={(e) => {
             const v = Number(e.currentTarget.value);
+            const resume = wasPlayingBeforeDragRef.current;
+            wasPlayingBeforeDragRef.current = false;
             setDragRel(null);
-            seekBothRel(v, anyPlaying);
+            seekBothRel(v, resume);
           }}
           onTouchEnd={(e) => {
             const v = Number(e.currentTarget.value);
+            const resume = wasPlayingBeforeDragRef.current;
+            wasPlayingBeforeDragRef.current = false;
             setDragRel(null);
-            seekBothRel(v, anyPlaying);
+            seekBothRel(v, resume);
           }}
           onKeyUp={(e) => {
             const v = Number(e.currentTarget.value);
@@ -709,7 +935,7 @@ export default function DualPlayer({
           disabled={!anyReady || anySeeking}
           data-testid="dual-play-btn"
         >
-          {anyPlaying ? '❚❚ Pause Both' : '▶ Play Both'}
+          {isPlaying ? '❚❚ Pause Both' : '▶ Play Both'}
         </button>
         <button onClick={() => stepBoth(-1)} disabled={!anyReady || anySeeking} title="Step both back 1 frame">
           −1f
@@ -733,6 +959,11 @@ export default function DualPlayer({
           ))}
         </div>
         <span className="spacer" />
+        {anyReady && Number.isFinite(cachedStatesCount) && (
+          <span className="small muted mono" title="Dense 30-frame raw-delta save states cached along this visit timeline for instant bit-exact scrubbing">
+            ⚡ {cachedStatesCount} states ({Math.round(cachedFrac * 100)}%)
+          </span>
+        )}
         <span className="small muted mono">
           {leftStatus === 'ready' ? 'L✓' : `L:${leftStatus}`} · {rightStatus === 'ready' ? 'R✓' : `R:${rightStatus}`}
         </span>

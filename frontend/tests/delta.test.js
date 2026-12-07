@@ -270,6 +270,128 @@ test(
       assert.equal(ccmCheck.hp, 2176, 'Mario must have full health (no damage desync)');
       assert.ok(ccmDrift < 1.0, `Expected <1u drift vs Frame-0 truth after backward scrubs, got ${ccmDrift.toFixed(2)}u`);
 
+      // 8b. Brutal chaos-scrub + 0-frame lockstep + dense save-state speed test on #87 THI (Unmerged vs Merged JP)!
+      console.log('[8b] Running #87 THI (Unmerged vs Merged JP) chaos-scrub & 0-frame lockstep test...');
+      await page.locator('.dual-head button', { hasText: '✕ Close' }).click();
+      const tThiStart = Date.now();
+      await page.locator('button', { hasText: /Watch THI 100c/ }).click();
+      await page.waitForFunction(
+        () => {
+          const t = document.querySelector('.dual-transport')?.innerText ?? '';
+          const b = document.querySelector('[data-testid="dual-play-btn"]');
+          return t.includes('L✓') && t.includes('R✓') && b && !b.disabled;
+        },
+        null,
+        { timeout: 60_000, polling: 200 },
+      );
+      const thiLoadMs = Date.now() - tThiStart;
+
+      // Wait up to 4s for background 30f save-state pre-warmer to cache dense checkpoints along the 2268f visit
+      await page.waitForFunction(
+        () => {
+          const l = document.querySelector('iframe[data-slot="left"]')?.contentWindow?.__sm64Embed?.player;
+          const r = document.querySelector('iframe[data-slot="right"]')?.contentWindow?.__sm64Embed?.player;
+          return l && r && l.trail.size >= 35 && r.trail.size >= 35;
+        },
+        null,
+        { timeout: 15_000, polling: 200 },
+      );
+      const thiLeft = page.frames().find((f) => f.url().includes('slot=left'));
+      const thiRight = page.frames().find((f) => f.url().includes('slot=right'));
+      const waitThiIdle = () =>
+        page.waitForFunction(
+          () => {
+            const l = document.querySelector('iframe[data-slot="left"]')?.contentWindow?.__sm64Embed?.player;
+            const r = document.querySelector('iframe[data-slot="right"]')?.contentWindow?.__sm64Embed?.player;
+            const b = document.querySelector('[data-testid="dual-play-btn"]');
+            return l && r && !l.seeking && !r.seeking && b && !b.disabled;
+          },
+          null,
+          { timeout: 30_000, polling: 100 },
+        );
+
+      // Play at 4× speed -> pause -> verify EXACT 0-frame lockstep (dRel === 0)!
+      await page.locator('.dual-transport button', { hasText: '4×' }).click();
+      await page.getByTestId('dual-play-btn').click();
+      await page.waitForTimeout(1200);
+      await page.getByTestId('dual-play-btn').click();
+      await waitThiIdle();
+      const after4x = await page.evaluate(() => {
+        const l = document.querySelector('iframe[data-slot="left"]').contentWindow.__sm64Embed.player.frame;
+        const r = document.querySelector('iframe[data-slot="right"]').contentWindow.__sm64Embed.player.frame;
+        return { relL: l - 95904, relR: r - 95840 };
+      });
+      assert.equal(after4x.relL, after4x.relR, `Expected 0-frame lockstep after 4x play, got L=${after4x.relL} R=${after4x.relR}`);
+      assert.ok(after4x.relL > 20, `Expected 4x play to advance >20f, got ${after4x.relL}`);
+
+      // Jump to +1760f (Peak), measure speed on pre-warmed timeline, then chaos-scrub behind while playing!
+      const tJump = Date.now();
+      await page.locator('.div-pill.kind-peak_pos_div').click();
+      await waitThiIdle();
+      const thiPeakJumpMs = Date.now() - tJump;
+
+      // Drag scrubber backwards from 70% to 15% WHILE PLAYING, then rapid -1f / +1f!
+      await page.getByTestId('dual-play-btn').click();
+      await page.waitForTimeout(400);
+      const thiScrub = page.locator('.dual-scrubber');
+      const scBox = await thiScrub.boundingBox();
+      await page.mouse.move(scBox.x + scBox.width * 0.7, scBox.y + scBox.height * 0.5);
+      await page.mouse.down();
+      await page.mouse.move(scBox.x + scBox.width * 0.15, scBox.y + scBox.height * 0.5, { steps: 5 });
+      await page.mouse.up();
+      await page.waitForTimeout(600);
+      if ((await page.getByTestId('dual-play-btn').innerText()).includes('Pause')) {
+        await page.getByTestId('dual-play-btn').click();
+      }
+      await waitThiIdle();
+
+      const afterDrag = await page.evaluate(() => {
+        const l = document.querySelector('iframe[data-slot="left"]').contentWindow.__sm64Embed.player.frame;
+        const r = document.querySelector('iframe[data-slot="right"]').contentWindow.__sm64Embed.player.frame;
+        return { relL: l - 95904, relR: r - 95840 };
+      });
+      assert.equal(afterDrag.relL, afterDrag.relR, `Expected 0-frame lockstep after backward drag while playing, got L=${afterDrag.relL} R=${afterDrag.relR}`);
+
+      // Mid-seek interrupt + jump to star grab (98160 / 98108) and assert 0.0u bit-exact truth!
+      const thiSpark = page.locator('.div-spark-svg');
+      const spBox = await thiSpark.boundingBox();
+      await page.mouse.click(spBox.x + spBox.width * 0.85, spBox.y + spBox.height * 0.5);
+      await page.waitForTimeout(40);
+      await page.mouse.click(spBox.x + spBox.width * 0.2, spBox.y + spBox.height * 0.5);
+      await waitThiIdle();
+
+      const tScrubBack = Date.now();
+      await page.mouse.click(spBox.x + spBox.width * 0.72, spBox.y + spBox.height * 0.5);
+      await waitThiIdle();
+      const thiScrubMs = Date.now() - tScrubBack;
+
+      await thiLeft.evaluate(() => window.__sm64Embed.player.seek(98160));
+      await thiRight.evaluate(() => window.__sm64Embed.player.seek(98108));
+      await waitThiIdle();
+      const thiEnd = await page.evaluate(() => {
+        const lp = document.querySelector('iframe[data-slot="left"]').contentWindow.__sm64Embed.player;
+        const rp = document.querySelector('iframe[data-slot="right"]').contentWindow.__sm64Embed.player;
+        return {
+          L: { f: lp.frame, pos: lp.state.pos, c: lp.state.coins, st: lp.state.numStars, hp: lp.state.health, trail: lp.trail.size },
+          R: { f: rp.frame, pos: rp.state.pos, c: rp.state.coins, st: rp.state.numStars, hp: rp.state.health, trail: rp.trail.size },
+        };
+      });
+      const thiDriftL = Math.hypot(thiEnd.L.pos[0] - 7202.86, thiEnd.L.pos[1] - -1464.14, thiEnd.L.pos[2] - -6018.18);
+      const thiDriftR = Math.hypot(thiEnd.R.pos[0] - 7138.52, thiEnd.R.pos[1] - -1492.49, thiEnd.R.pos[2] - -6083.73);
+      console.log(
+        `[8b] #87 THI chaos-scrub PASS: load=${thiLoadMs}ms peakJump=${thiPeakJumpMs}ms scrub=${thiScrubMs}ms ` +
+          `states=${thiEnd.L.trail}/${thiEnd.R.trail} L_drift=${thiDriftL.toFixed(2)}u(st=${thiEnd.L.st},c=${thiEnd.L.c},hp=${thiEnd.L.hp}) ` +
+          `R_drift=${thiDriftR.toFixed(2)}u(st=${thiEnd.R.st},c=${thiEnd.R.c},hp=${thiEnd.R.hp})`,
+      );
+      assert.equal(thiEnd.L.st, 87);
+      assert.equal(thiEnd.L.c, 100);
+      assert.equal(thiEnd.L.hp, 2176);
+      assert.ok(thiDriftL < 0.5, `THI Unmerged drifted ${thiDriftL.toFixed(2)}u`);
+      assert.equal(thiEnd.R.st, 87);
+      assert.equal(thiEnd.R.c, 100);
+      assert.equal(thiEnd.R.hp, 2176);
+      assert.ok(thiDriftR < 0.5, `THI Merged JP drifted ${thiDriftR.toFixed(2)}u`);
+
       // 9. Click an individual replay button (▶ US) and verify solo viewer opens cleanly with ← Delta back button!
       console.log('[9] Opening solo US replay...');
       await page.getByTestId('solo-us-VCUTM:0x01').click();
