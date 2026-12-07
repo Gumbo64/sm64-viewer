@@ -1,0 +1,1178 @@
+#!/usr/bin/env python3
+"""generate_star_delta.py -- Export Live Star Frame Delta + Divergence data for sm64-viewer.
+
+Replays the merged JP 120-star master, US 7310M WR reference, and every verified
+unmerged candidate from Frame 0 (zero RAM edits), computes exact per-star phase
+deltas, frame-exact divergence events and divergence curves, copies the verified
+.m64 snapshots into `frontend/public/replays/obrrt2/`, and writes
+`frontend/public/delta/star_delta.json`.
+
+Usage:
+    python3 tools/generate_star_delta.py
+    python3 tools/generate_star_delta.py --jp-master /path/to/master.m64
+"""
+import os
+import sys
+
+_VENVS = [
+    "/workspaces/sm64-combined/sm64-binds-jp/python/.venv/bin/python3",
+    "/workspaces/sm64-combined/sm64-binds/python/.venv/bin/python3",
+]
+try:
+    import sm64_binds  # noqa: F401
+except ImportError:
+    if os.environ.get("DELTA_GEN_REEXEC") != "1":
+        for _py in _VENVS:
+            if os.path.exists(_py):
+                os.environ["DELTA_GEN_REEXEC"] = "1"
+                os.execv(_py, [_py, os.path.abspath(sys.argv[0])] + sys.argv[1:])
+    sys.stderr.write("ERROR: sm64_binds venv not found.\n")
+    sys.exit(2)
+
+import argparse
+import datetime
+import json
+import math
+import shutil
+from pathlib import Path
+
+OSS2_ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+sys.path.insert(0, str(OSS2_ROOT / "tools"))
+
+from oss2_cli import (  # noqa: E402
+    ACT_NAMES,
+    Emu,
+    HUB_LEVELS,
+    LEVEL_NAMES,
+    MAIN_COURSE_LEVELS,
+    load_power_on_movie,
+    next_save_bits,
+)
+
+VIEWER_ROOT = Path(__file__).resolve().parent.parent
+FRONTEND_PUBLIC = VIEWER_ROOT / "frontend" / "public"
+REPLAYS_OBRRT2 = FRONTEND_PUBLIC / "replays" / "obrrt2"
+REPLAYS_UNMERGED = REPLAYS_OBRRT2 / "unmerged"
+DELTA_JSON_OUT = FRONTEND_PUBLIC / "delta" / "star_delta.json"
+INDEX_JSON = FRONTEND_PUBLIC / "replays" / "index.json"
+
+DEFAULT_JP_MASTER = OSS2_ROOT / "runs/ds_swarm/master_live_120star_jp.m64"
+DEFAULT_US_REF = Path("/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64")
+
+COURSE_FULL_NAMES = {
+    "BOB": "Bob-omb Battlefield",
+    "WF": "Whomp's Fortress",
+    "JRB": "Jolly Roger Bay",
+    "CCM": "Cool, Cool Mountain",
+    "BBH": "Big Boo's Haunt",
+    "HMC": "Hazy Maze Cave",
+    "LLL": "Lethal Lava Land",
+    "SSL": "Shifting Sand Land",
+    "DDD": "Dire, Dire Docks",
+    "SL": "Snowman's Land",
+    "WDW": "Wet-Dry World",
+    "TTM": "Tall, Tall Mountain",
+    "THI": "Tiny-Huge Island",
+    "TTC": "Tick Tock Clock",
+    "RR": "Rainbow Ride",
+    "PSS": "Princess's Secret Slide",
+    "BITDW": "Bowser in the Dark World",
+    "BITFS": "Bowser in the Fire Sea",
+    "BITS": "Bowser in the Sky",
+    "TOTWC": "Tower of the Wing Cap",
+    "COTMC": "Cavern of the Metal Cap",
+    "VCUTM": "Vanish Cap Under the Moat",
+    "WMOTR": "Wing Mario Over the Rainbow",
+    "SA": "The Secret Aquarium",
+    "CASTLE": "Castle Secret Stars",
+    "GRAND": "Bowser in the Sky (Final Fight)",
+}
+
+STAR_LABELS = {
+    ("BOB", "0x01"): "Big Bob-omb on the Summit",
+    ("BOB", "0x02"): "Footrace with Koopa the Quick",
+    ("BOB", "0x04"): "Shoot to the Island in the Sky",
+    ("BOB", "0x08"): "Find the 8 Red Coins",
+    ("BOB", "0x10"): "Mario Wings to the Sky",
+    ("BOB", "0x20"): "Behind Chain Chomp's Gate",
+    ("BOB", "0x40"): "100 Coins",
+    ("WF", "0x01"): "Chip Off Whomp's Block",
+    ("WF", "0x02"): "To the Top of the Fortress",
+    ("WF", "0x04"): "Shoot into the Wild Blue",
+    ("WF", "0x08"): "Red Coins on the Floating Isle",
+    ("WF", "0x10"): "Fall onto the Caged Island",
+    ("WF", "0x20"): "Blast Away the Wall",
+    ("WF", "0x40"): "100 Coins",
+    ("JRB", "0x01"): "Plunder in the Sunken Ship",
+    ("JRB", "0x02"): "Can the Eel Come Out to Play?",
+    ("JRB", "0x04"): "Treasure of the Ocean Cave",
+    ("JRB", "0x08"): "Red Coins on the Ship Afloat",
+    ("JRB", "0x10"): "Blast to the Stone Pillar",
+    ("JRB", "0x20"): "Through the Jet Stream",
+    ("JRB", "0x40"): "100 Coins",
+    ("CCM", "0x01"): "Slip Slidin' Away",
+    ("CCM", "0x02"): "Li'l Penguin Lost",
+    ("CCM", "0x04"): "Big Penguin Race",
+    ("CCM", "0x08"): "Frosty Slide for 8 Red Coins",
+    ("CCM", "0x10"): "Snowman's Lost His Head",
+    ("CCM", "0x20"): "Wall Kicks Will Work",
+    ("CCM", "0x40"): "100 Coins",
+    ("BBH", "0x01"): "Go on a Ghost Hunt",
+    ("BBH", "0x02"): "Ride Big Boo's Merry-Go-Round",
+    ("BBH", "0x04"): "Secret of the Haunted Books",
+    ("BBH", "0x08"): "Seek the 8 Red Coins",
+    ("BBH", "0x10"): "Big Boo's Balcony",
+    ("BBH", "0x20"): "Eye to Eye in the Secret Room",
+    ("BBH", "0x40"): "100 Coins",
+    ("HMC", "0x01"): "Swimming Beast in the Cavern",
+    ("HMC", "0x02"): "Elevate for 8 Red Coins",
+    ("HMC", "0x04"): "Metal-Head Mario Can Move!",
+    ("HMC", "0x08"): "Navigating the Toxic Maze",
+    ("HMC", "0x10"): "A-Maze-Ing Emergency Exit",
+    ("HMC", "0x20"): "Watch for Rolling Rocks",
+    ("HMC", "0x40"): "100 Coins",
+    ("LLL", "0x01"): "Boil the Big Bully",
+    ("LLL", "0x02"): "Bully the Bullies",
+    ("LLL", "0x04"): "8-Coin Puzzle with 15 Pieces",
+    ("LLL", "0x08"): "Red-Hot Log Rolling",
+    ("LLL", "0x10"): "Hot-Foot-It into the Volcano",
+    ("LLL", "0x20"): "Elevator Tour in the Volcano",
+    ("LLL", "0x40"): "100 Coins",
+    ("SSL", "0x01"): "In the Talons of the Big Bird",
+    ("SSL", "0x02"): "Shining Atop the Pyramid",
+    ("SSL", "0x04"): "Inside the Ancient Pyramid",
+    ("SSL", "0x08"): "Stand Tall on the Four Pillars",
+    ("SSL", "0x10"): "Free Flying for 8 Red Coins",
+    ("SSL", "0x20"): "Pyramid Puzzle",
+    ("SSL", "0x40"): "100 Coins",
+    ("DDD", "0x01"): "Board Bowser's Sub",
+    ("DDD", "0x02"): "Chests in the Current",
+    ("DDD", "0x04"): "Pole-Jumping for Red Coins",
+    ("DDD", "0x08"): "Through the Jet Stream",
+    ("DDD", "0x10"): "The Manta Ray's Reward",
+    ("DDD", "0x20"): "Collect the Caps...",
+    ("DDD", "0x40"): "100 Coins",
+    ("SL", "0x01"): "Snowman's Big Head",
+    ("SL", "0x02"): "Chill with the Bully",
+    ("SL", "0x04"): "In the Deep Freeze",
+    ("SL", "0x08"): "Whirl from the Freezing Pond",
+    ("SL", "0x10"): "Shell Shreddin' for Red Coins",
+    ("SL", "0x20"): "Into the Igloo",
+    ("SL", "0x40"): "100 Coins",
+    ("WDW", "0x01"): "Shocking Arrow Lifts!",
+    ("WDW", "0x02"): "Top o' the Town",
+    ("WDW", "0x04"): "Secrets in the Shallows & Sky",
+    ("WDW", "0x08"): "Express Elevator--Hurry Up!",
+    ("WDW", "0x10"): "Go to Town for Red Coins",
+    ("WDW", "0x20"): "Quick Race Through Downtown!",
+    ("WDW", "0x40"): "100 Coins",
+    ("TTM", "0x01"): "Scale the Mountain",
+    ("TTM", "0x02"): "Mystery of the Monkey Cage",
+    ("TTM", "0x04"): "Scary 'Shrooms, Red Coins",
+    ("TTM", "0x08"): "Mysterious Mountainside",
+    ("TTM", "0x10"): "Breathtaking View from Bridge",
+    ("TTM", "0x20"): "Blast to the Lonely Mushroom",
+    ("TTM", "0x40"): "100 Coins",
+    ("THI", "0x01"): "Pluck the Piranha Flower",
+    ("THI", "0x02"): "The Tip Top of the Huge Island",
+    ("THI", "0x04"): "Rematch with Koopa the Quick",
+    ("THI", "0x08"): "Five Itty Bitty Secrets",
+    ("THI", "0x10"): "Wiggler's Red Coins",
+    ("THI", "0x20"): "Make Wiggler Squirm",
+    ("THI", "0x40"): "100 Coins",
+    ("TTC", "0x01"): "Roll into the Cage",
+    ("TTC", "0x02"): "The Pit and the Pendulums",
+    ("TTC", "0x04"): "Get a Hand",
+    ("TTC", "0x08"): "Stomp on the Thwomp",
+    ("TTC", "0x10"): "Timed Jumps on Moving Bars",
+    ("TTC", "0x20"): "Stop Time for Red Coins",
+    ("TTC", "0x40"): "100 Coins",
+    ("RR", "0x01"): "Cruiser Crossing the Rainbow",
+    ("RR", "0x02"): "The Big House in the Sky",
+    ("RR", "0x04"): "Coins Amassed in a Maze",
+    ("RR", "0x08"): "Swingin' in the Breeze",
+    ("RR", "0x10"): "Tricky Triangles!",
+    ("RR", "0x20"): "Somewhere Over the Rainbow",
+    ("RR", "0x40"): "100 Coins",
+    ("PSS", "0x01"): "Slide Box Star",
+    ("PSS", "0x02"): "Slide Under 21 Seconds",
+    ("BITDW", "0x01"): "Red Coins in the Dark World",
+    ("BITFS", "0x01"): "Red Coins in the Fire Sea",
+    ("BITS", "0x01"): "Red Coins in the Sky",
+    ("TOTWC", "0x01"): "Wing Cap Red Coins",
+    ("COTMC", "0x01"): "Metal Cap Red Coins",
+    ("VCUTM", "0x01"): "Vanish Cap Red Coins",
+    ("WMOTR", "0x01"): "Over the Rainbow Red Coins",
+    ("SA", "0x01"): "The Secret Aquarium Red Coins",
+    ("CASTLE", "0x01"): "Toad Star 1 (HMC Basement)",
+    ("CASTLE", "0x02"): "Toad Star 2 (Upstairs)",
+    ("CASTLE", "0x04"): "Toad Star 3 (Tick Tock Clock)",
+    ("CASTLE", "0x08"): "MIPS 1 (15 Stars)",
+    ("CASTLE", "0x10"): "MIPS 2 (50 Stars)",
+    ("GRAND", "0x01"): "Grand Star (Bowser 3)",
+}
+
+# Verified unmerged candidates to inspect, verify from Frame 0, and include if strictly faster than master.
+UNMERGED_SPECS = [
+    {
+        "id": "thi_100c_s3",
+        "label": "THI 100c + S3 (Koopa Rematch)",
+        "src": OSS2_ROOT / "runs/ds_swarm/shared_notes/thi100c_s3_v50_rebased_98427.m64",
+        "out_name": "thi_100c_s3_minus12f.m64",
+        "stars": [("THI", "0x40"), ("THI", "0x04")],
+        "primary": ("THI", "0x04"),
+        "metric": "visit_gp",
+        "status": "Verified · -12f star-87 touch (-8f L6A2)",
+        "note": "Saves -8f on THI 100c (2126f -> 2118f) and -4f on THI:S3 (142f -> 138f), -12f total gameplay (-8f net at L6A2); built on 129,404f prefix.",
+    },
+    {
+        "id": "bob_100c_s2",
+        "label": "BoB 100c + S2 (Footrace)",
+        "src": OSS2_ROOT / "runs/ds_swarm/shared_notes/bob_100c_s2_CLOSED_minus47f_26427.m64",
+        "out_name": "bob_100c_s2_minus47f.m64",
+        "stars": [("BOB", "0x40"), ("BOB", "0x02")],
+        "primary": ("BOB", "0x02"),
+        "metric": "star_frame",
+        "status": "Verified · Zone-1 GT mod-64 bundle",
+        "note": "Closes BoB 100c (-50f) + S2 Footrace (-47f) back to Castle lobby. Awaiting Zone-1 mod-64 bundle.",
+    },
+    {
+        "id": "bbh_s1",
+        "label": "BBH S1 (Ghost Hunt)",
+        "src": OSS2_ROOT / "runs/ds_swarm/bbh_s1_banker/cand_bbhs1_exact_ae34_31395.m64",
+        "out_name": "bbh_s1_minus38f.m64",
+        "stars": [("BBH", "0x01")],
+        "primary": ("BBH", "0x01"),
+        "metric": "star_frame",
+        "status": "Verified · Exact RNG 0xae34 (-33f courtyard)",
+        "note": "Open-air Boo routing saves -38f at star grab and -33f at L26 courtyard arrival with exact RNG 0xae34.",
+    },
+    {
+        "id": "ccm_100c_s3",
+        "label": "CCM 100c + S3 (Penguin Race)",
+        "src": OSS2_ROOT / "runs/ds_swarm/shared_notes/ccm_s3_v30_minus9f_4star_6926.m64",
+        "out_name": "ccm_s3_minus9f.m64",
+        "stars": [("CCM", "0x40"), ("CCM", "0x04")],
+        "primary": ("CCM", "0x04"),
+        "metric": "star_frame",
+        "status": "Verified · Zone-1 GT mod-64 bundle",
+        "note": "Saves -9f on Big Penguin Race exit into Castle lobby.",
+    },
+    {
+        "id": "ccm_s6",
+        "label": "CCM S6 (Wall Kicks Will Work)",
+        "src": OSS2_ROOT / "runs/ds_swarm/shared_notes/ccm_s6_v38_minus8f_prefix10971.m64",
+        "out_name": "ccm_s6_minus8f.m64",
+        "stars": [("CCM", "0x20")],
+        "primary": ("CCM", "0x20"),
+        "metric": "star_frame",
+        "status": "Verified · Selector pad zeroed",
+        "note": "Removes the +8f CCM:S6 act-selector pad (sel 52f -> 44f).",
+    },
+    {
+        "id": "jrb_100c_s4",
+        "label": "JRB 100c + S4 (Red Coins)",
+        "src": OSS2_ROOT / "runs/ds_swarm/shared_notes/jrb1_s69_80395_minus6f_JP.m64",
+        "out_name": "jrb_100c_s4_minus6f.m64",
+        "stars": [("JRB", "0x40"), ("JRB", "0x08")],
+        "primary": ("JRB", "0x40"),
+        "metric": "sel",
+        "status": "Verified · Selector pad zeroed (-6f)",
+        "note": "Removes the +6f JRB 100c act-selector pad (sel 50f -> 44f) through S4 exit; built on 129,404f prefix.",
+    },
+    {
+        "id": "jrb_s6",
+        "label": "JRB S6 (Through the Jet Stream)",
+        "src": OSS2_ROOT / "runs/ds_swarm/shared_notes/jrb_s6_v15_minus5_83806_73star.m64",
+        "out_name": "jrb_s6_hub_minus5f.m64",
+        "stars": [("JRB", "0x20")],
+        "primary": ("JRB", "0x20"),
+        "metric": "hub",
+        "status": "Verified · Earlier prefix (re-graft needed)",
+        "note": "Saves -5f in Castle hub approach into JRB:S6 (hub 257f -> 252f); built on an earlier master base.",
+    },
+    {
+        "id": "ccm_s4",
+        "label": "CCM S4 (Frosty Slide Red Coins)",
+        "src": OSS2_ROOT / "runs/ds_swarm/shared_notes/ccm_s4_v38_minus4f_prefix8897.m64",
+        "out_name": "ccm_s4_minus4f.m64",
+        "stars": [("CCM", "0x08")],
+        "primary": ("CCM", "0x08"),
+        "metric": "star_frame",
+        "status": "Verified · Selector pad zeroed",
+        "note": "Removes the +4f CCM:S4 act-selector pad (sel 48f -> 44f).",
+    },
+    {
+        "id": "ccm_s2",
+        "label": "CCM S2 (Li'l Penguin Lost)",
+        "src": OSS2_ROOT / "runs/ds_swarm/shared_notes/ccm_s2_v40_minus3f_star5_prefix7560.m64",
+        "out_name": "ccm_s2_minus3f.m64",
+        "stars": [("CCM", "0x02")],
+        "primary": ("CCM", "0x02"),
+        "metric": "star_frame",
+        "status": "Verified · Gameplay optimization",
+        "note": "Tighter slide & drop saves -3f gameplay on Li'l Penguin Lost (490f -> 487f).",
+    },
+    {
+        "id": "wf_s4",
+        "label": "WF S4 (Floating Isle Red Coins)",
+        "src": OSS2_ROOT / "runs/ds_swarm/shared_notes/wf_s4_v27_minus2f_RNGIDENTICAL.m64",
+        "out_name": "wf_s4_minus2f.m64",
+        "stars": [("WF", "0x08")],
+        "primary": ("WF", "0x08"),
+        "metric": "star_frame",
+        "status": "Verified · RNG-identical win",
+        "note": "Saves -2f gameplay on WF:S4 after 100c (201f -> 199f) with identical exit RNG.",
+    },
+    {
+        "id": "lll_100c_s5",
+        "label": "LLL 100c + S5 (Volcano)",
+        "src": OSS2_ROOT / "runs/ds_swarm/shared_notes/lll_100c_s5_shell_v50_SEGMENT_ONLY_rngdrift.m64",
+        "out_name": "lll_100c_s5_minus1f.m64",
+        "stars": [("LLL", "0x40"), ("LLL", "0x10")],
+        "primary": ("LLL", "0x10"),
+        "metric": "visit_gp",
+        "status": "Verified · Segment only (exit RNG drift)",
+        "note": "Saves -1f in LLL 100c shell routing (1665f -> 1664f); exit RNG differs from master.",
+    },
+    {
+        "id": "sl_s1",
+        "label": "SL S1 (Snowman's Big Head)",
+        "src": OSS2_ROOT / "runs/ds_swarm/shared_notes/sl_s1_v45_minus1f_prefix103852.m64",
+        "out_name": "sl_s1_gp_minus1f.m64",
+        "stars": [("SL", "0x01")],
+        "primary": ("SL", "0x01"),
+        "metric": "gp",
+        "status": "Verified · Earlier prefix (re-graft needed)",
+        "note": "Saves -1f gameplay on SL:S1 (229f -> 228f); built on an earlier master base.",
+    },
+    {
+        "id": "ttc_100c_s6",
+        "label": "TTC 100c + S6 (Stop Time Red Coins)",
+        "src": OSS2_ROOT / "runs/ds_swarm/shared_notes/v37_ttc_100c_s6_1f_122367.m64",
+        "out_name": "ttc_100c_gp_minus1f.m64",
+        "stars": [("TTC", "0x40"), ("TTC", "0x20")],
+        "primary": ("TTC", "0x40"),
+        "metric": "gp",
+        "status": "Verified · Earlier prefix (re-graft needed)",
+        "note": "Saves -1f gameplay on TTC 100c (1206f -> 1205f); built on an earlier master base.",
+    },
+]
+
+
+def act_name(action: int) -> str:
+    return ACT_NAMES.get(action, f"0x{action:08x}")
+
+
+def pack_pad(pad) -> int:
+    return ((int(pad[0]) & 0xFFFF) << 16) | ((int(pad[1]) & 0xFF) << 8) | (int(pad[2]) & 0xFF)
+
+
+def replay_full_trace(path: Path, forced_rom: str | None = None, record_trace: bool = True):
+    """Single-pass Frame-0 replay recording all 120 stars + Grand Star + per-frame telemetry."""
+    rom, pads, problems = load_power_on_movie(str(path), forced_rom)
+    emu = Emu(rom)
+    n = len(pads)
+
+    # Compact flat lists for fast indexed access
+    if record_trace:
+        px = [0.0] * (n + 1)
+        py = [0.0] * (n + 1)
+        pz = [0.0] * (n + 1)
+        acts = [0] * (n + 1)
+        ts_arr = [0] * (n + 1)
+        dlg_arr = [-1] * (n + 1)
+        lv_arr = [0] * (n + 1)
+        pad_arr = [0] * n
+    else:
+        px = py = pz = acts = ts_arr = dlg_arr = lv_arr = pad_arr = None
+
+    prev_masks = emu.course_masks()
+    prev_stars = emu.st.stars
+    prev_level = emu.st.level
+
+    last_star_frame = None
+    last_star_exited = False
+    hub_enter_frame = None
+    pending_exit = None
+    pending_hub = None
+    sel_start = None
+    pending_sel = None
+    spawn_frame = None
+    load_frame = None
+    load_rng = None
+    spawn_rng = None
+
+    visits = []
+    grand_star = None
+    l34_enter_frame = None
+    l34_enter_rng = None
+
+    for f in range(n):
+        p = pads[f]
+        if record_trace:
+            pad_arr[f] = pack_pad(p)
+        emu.step(p)
+        st = emu.st
+        lv = st.level
+        act = st.action
+        cur_f = emu.frame
+
+        if record_trace:
+            pos = st.pos
+            px[cur_f] = pos[0]
+            py[cur_f] = pos[1]
+            pz[cur_f] = pos[2]
+            acts[cur_f] = act
+            ts_arr[cur_f] = 1 if (st.time_stop != 0 or st.dialog >= 0) else 0
+            dlg_arr[cur_f] = int(st.dialog) if st.dialog >= 0 else -1
+            lv_arr[cur_f] = lv
+
+        if lv == 34 and prev_level != 34 and l34_enter_frame is None:
+            l34_enter_frame = cur_f
+            l34_enter_rng = st.rng
+
+        # Course -> hub exit
+        if lv in HUB_LEVELS and prev_level not in HUB_LEVELS:
+            if last_star_frame is not None and not last_star_exited:
+                pending_exit = cur_f - last_star_frame
+                last_star_exited = True
+            hub_enter_frame = cur_f
+            sel_start = None
+
+        # Hub -> course load
+        if lv not in HUB_LEVELS and prev_level in HUB_LEVELS:
+            if hub_enter_frame is not None:
+                pending_hub = cur_f - hub_enter_frame
+                hub_enter_frame = None
+            load_frame = cur_f
+            load_rng = st.rng
+            if act == 0x1300:
+                sel_start = (cur_f, lv, st.rng)
+                pending_sel = None
+                spawn_frame = None
+            else:
+                pending_sel = 0
+                spawn_frame = cur_f
+                spawn_rng = st.rng
+
+        # Act-select -> course spawn
+        if sel_start is not None and (act != 0x1300 or lv != sel_start[1]):
+            s_load, s_lv, _ = sel_start
+            pending_sel = cur_f - s_load
+            spawn_frame = cur_f
+            spawn_rng = st.rng
+            sel_start = None
+
+        # Star pickup
+        stars = st.stars
+        if stars != prev_stars:
+            masks = emu.course_masks()
+            bits = next_save_bits(prev_masks, masks)
+            course = bits[0]["course"] if bits else LEVEL_NAMES.get(lv, f"L{lv}")
+            mask = bits[0]["mask"] if bits else 0
+            if spawn_frame is not None and not (last_star_frame is not None and not last_star_exited):
+                gp = cur_f - spawn_frame
+                visit_exit, visit_hub, visit_sel = pending_exit, pending_hub, pending_sel
+                visit_load, visit_spawn = load_frame, spawn_frame
+                visit_load_rng, visit_spawn_rng = load_rng, spawn_rng
+            else:
+                gp = (cur_f - last_star_frame) if last_star_frame is not None else None
+                visit_exit = visit_hub = visit_sel = None
+                visit_load, visit_spawn = None, last_star_frame
+                visit_load_rng = visit_spawn_rng = None
+            is_main = lv in MAIN_COURSE_LEVELS
+            sel_pad = (visit_sel - 44) if (visit_sel is not None and visit_sel > 0 and is_main) else 0
+            visits.append({
+                "star_num": stars,
+                "course": course,
+                "mask": f"{mask:#04x}",
+                "level": lv,
+                "area": st.area,
+                "star_frame": cur_f,
+                "exit": visit_exit,
+                "hub": visit_hub,
+                "sel": visit_sel,
+                "sel_pad": sel_pad,
+                "is_main_course": is_main,
+                "is_grand_star": False,
+                "gp": gp,
+                "load_frame": visit_load,
+                "spawn_frame": visit_spawn,
+                "load_rng": f"{visit_load_rng:#06x}" if visit_load_rng is not None else None,
+                "spawn_rng": f"{visit_spawn_rng:#06x}" if visit_spawn_rng is not None else None,
+            })
+            last_star_frame = cur_f
+            last_star_exited = False
+            pending_exit = pending_hub = pending_sel = None
+            prev_masks = masks
+            prev_stars = stars
+
+        # Grand Star detection (ACT_JUMBO_STAR_CUTSCENE in L34)
+        if grand_star is None and lv == 34 and act == 0x00001909:
+            gs_spawn = l34_enter_frame if l34_enter_frame is not None else (last_star_frame or 0)
+            grand_star = {
+                "star_num": 121,
+                "course": "GRAND",
+                "mask": "0x01",
+                "level": 34,
+                "area": st.area,
+                "star_frame": cur_f,
+                "exit": None,
+                "hub": (gs_spawn - last_star_frame) if last_star_frame is not None else None,
+                "sel": 0,
+                "sel_pad": 0,
+                "is_main_course": False,
+                "is_grand_star": True,
+                "gp": cur_f - gs_spawn,
+                "load_frame": gs_spawn,
+                "spawn_frame": gs_spawn,
+                "load_rng": f"{l34_enter_rng:#06x}" if l34_enter_rng is not None else None,
+                "spawn_rng": f"{l34_enter_rng:#06x}" if l34_enter_rng is not None else None,
+            }
+
+        prev_level = lv
+
+    if grand_star is not None:
+        visits.append(grand_star)
+
+    trace = None
+    if record_trace:
+        trace = {
+            "n": n,
+            "px": px,
+            "py": py,
+            "pz": pz,
+            "acts": acts,
+            "ts": ts_arr,
+            "dlg": dlg_arr,
+            "lv": lv_arr,
+            "pads": pad_arr,
+        }
+
+    return {
+        "rom": rom,
+        "inputs": n,
+        "problems": problems,
+        "visits": visits,
+        "grand_star_frame": grand_star["star_frame"] if grand_star else None,
+        "end_level": emu.st.level,
+        "end_area": emu.st.area,
+        "end_stars": emu.st.stars,
+        "end_rng": f"{emu.st.rng:#06x}",
+        "trace": trace,
+    }
+
+
+def compute_visit_divergence(
+    v_a: dict,
+    tr_a: dict,
+    v_b: dict,
+    tr_b: dict,
+    label_a: str = "JP",
+    label_b: str = "US",
+    align_mode: str = "spawn",
+):
+    """Compute frame-exact divergence events and compact divergence curve for two visits."""
+    if align_mode == "load" and v_a.get("load_frame") and v_b.get("load_frame"):
+        a0 = v_a["load_frame"]
+        b0 = v_b["load_frame"]
+    else:
+        a0 = v_a["spawn_frame"] if v_a.get("spawn_frame") is not None else max(0, v_a["star_frame"] - (v_a["gp"] or 300))
+        b0 = v_b["spawn_frame"] if v_b.get("spawn_frame") is not None else max(0, v_b["star_frame"] - (v_b["gp"] or 300))
+
+    a_end = v_a["star_frame"]
+    b_end = v_b["star_frame"]
+    len_a = max(1, a_end - a0)
+    len_b = max(1, b_end - b0)
+    visit_len = max(len_a, len_b)
+    common_len = min(len_a, len_b)
+
+    # Clamp to trace lengths
+    max_a = tr_a["n"]
+    max_b = tr_b["n"]
+
+    events = []
+
+    # 1. Selector pad divergence
+    sel_a = v_a.get("sel")
+    sel_b = v_b.get("sel")
+    if sel_a is not None and sel_b is not None and sel_a != sel_b:
+        d_sel = sel_a - sel_b
+        lf_a = v_a.get("load_frame") or a0
+        lf_b = v_b.get("load_frame") or b0
+        events.append({
+            "kind": "selector_pad",
+            "label": f"Act selector {d_sel:+d}f ({sel_a}f vs {sel_b}f)",
+            "detail": f"{label_a} spent {sel_a}f in act select vs {label_b} {sel_b}f ({d_sel:+d}f)",
+            "rel_frame": 0,
+            "a_frame": lf_a,
+            "b_frame": lf_b,
+            "dist": 0.0,
+            "a_action": "ACT_SELECT",
+            "b_action": "ACT_SELECT",
+            "severity": "high" if abs(d_sel) >= 6 else "warn",
+        })
+
+    px_a, py_a, pz_a = tr_a["px"], tr_a["py"], tr_a["pz"]
+    px_b, py_b, pz_b = tr_b["px"], tr_b["py"], tr_b["pz"]
+    acts_a, acts_b = tr_a["acts"], tr_b["acts"]
+    ts_a, ts_b = tr_a["ts"], tr_b["ts"]
+    dlg_a, dlg_b = tr_a["dlg"], tr_b["dlg"]
+    pads_a, pads_b = tr_a["pads"], tr_b["pads"]
+
+    first_inp = None
+    first_pos = None
+    peak_pos = None
+    peak_dist = 0.0
+    diverged_frames = 0
+    ts_count_a = 0
+    ts_count_b = 0
+
+    # Track contiguous time-stop mismatch blocks (dialog_tax)
+    ts_mismatch_start = None
+    ts_mismatch_side = None
+    ts_mismatch_dlg = -1
+    dialog_blocks = []
+
+    # Choose sampling stride so curve stays compact (~80-120 points)
+    stride = max(1, visit_len // 100)
+    curve = []
+
+    for rel in range(visit_len + 1):
+        fa = min(max_a, a0 + rel)
+        fb = min(max_b, b0 + rel)
+
+        dx = px_a[fa] - px_b[fb]
+        dy = py_a[fa] - py_b[fb]
+        dz = pz_a[fa] - pz_b[fb]
+        dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+
+        inp_diff = 0
+        if fa < max_a and fb < max_b and pads_a[fa] != pads_b[fb]:
+            inp_diff = 1
+            if first_inp is None and rel <= common_len:
+                first_inp = (rel, fa, fb, dist, acts_a[fa], acts_b[fb])
+
+        tsa = ts_a[fa]
+        tsb = ts_b[fb]
+        if rel <= len_a:
+            ts_count_a += tsa
+        if rel <= len_b:
+            ts_count_b += tsb
+
+        # Only compare positions while both are in the active visit window
+        if rel <= common_len:
+            if dist > 20.0:
+                diverged_frames += 1
+                if first_pos is None:
+                    first_pos = (rel, fa, fb, dist, acts_a[fa], acts_b[fb])
+            if dist > peak_dist:
+                peak_dist = dist
+                peak_pos = (rel, fa, fb, dist, acts_a[fa], acts_b[fb])
+
+            # Dialog / time_stop block tracking
+            side = 1 if (tsa and not tsb) else (-1 if (tsb and not tsa) else 0)
+            if side != 0:
+                d_here = dlg_a[fa] if side == 1 else dlg_b[fb]
+                if ts_mismatch_start is None:
+                    ts_mismatch_start = rel
+                    ts_mismatch_side = side
+                    ts_mismatch_dlg = d_here
+                elif side != ts_mismatch_side:
+                    dur = rel - ts_mismatch_start
+                    if dur >= 8:
+                        dialog_blocks.append((ts_mismatch_start, dur, ts_mismatch_side, ts_mismatch_dlg))
+                    ts_mismatch_start = rel
+                    ts_mismatch_side = side
+                    ts_mismatch_dlg = d_here
+                elif ts_mismatch_dlg < 0 and d_here >= 0:
+                    ts_mismatch_dlg = d_here
+            else:
+                if ts_mismatch_start is not None:
+                    dur = rel - ts_mismatch_start
+                    if dur >= 8:
+                        dialog_blocks.append((ts_mismatch_start, dur, ts_mismatch_side, ts_mismatch_dlg))
+                    ts_mismatch_start = None
+                    ts_mismatch_side = None
+
+        if rel % stride == 0 or rel == visit_len:
+            curve.append([
+                rel,
+                round(min(dist, 9999.0), 1),
+                int(tsa),
+                int(tsb),
+                int(inp_diff),
+            ])
+
+    if ts_mismatch_start is not None:
+        dur = common_len - ts_mismatch_start
+        if dur >= 8:
+            dialog_blocks.append((ts_mismatch_start, dur, ts_mismatch_side, ts_mismatch_dlg))
+
+    # 2. First input divergence
+    if first_inp is not None:
+        rel, fa, fb, dist, aa, ab = first_inp
+        events.append({
+            "kind": "first_input_div",
+            "label": f"First input diff (+{rel}f)",
+            "detail": f"Inputs diverge at +{rel}f ({label_a} f{fa} vs {label_b} f{fb})",
+            "rel_frame": rel,
+            "a_frame": fa,
+            "b_frame": fb,
+            "dist": round(dist, 1),
+            "a_action": act_name(aa),
+            "b_action": act_name(ab),
+            "severity": "info",
+        })
+
+    # 3. First 3D position divergence (> 20u)
+    if first_pos is not None:
+        rel, fa, fb, dist, aa, ab = first_pos
+        events.append({
+            "kind": "first_pos_div",
+            "label": f"Position diverges (+{rel}f, {dist:.0f}u)",
+            "detail": f"3D gap crosses 20u ({dist:.1f}u) at +{rel}f: {label_a} {act_name(aa)} vs {label_b} {act_name(ab)}",
+            "rel_frame": rel,
+            "a_frame": fa,
+            "b_frame": fb,
+            "dist": round(dist, 1),
+            "a_action": act_name(aa),
+            "b_action": act_name(ab),
+            "severity": "warn" if peak_dist < 250 else "high",
+        })
+
+    # 4. Top dialog / time-stop spikes (keep top 2 longest blocks)
+    dialog_blocks.sort(key=lambda x: x[1], reverse=True)
+    for rel, dur, side, dlg_id in dialog_blocks[:2]:
+        fa = min(max_a, a0 + rel)
+        fb = min(max_b, b0 + rel)
+        who = label_a if side == 1 else label_b
+        sign = "+" if side == 1 else "-"
+        dlg_tag = f" DIALOG_{dlg_id:03d}" if dlg_id >= 0 else ""
+        events.append({
+            "kind": "dialog_tax",
+            "label": f"Time-stop/Dialog{dlg_tag} ({sign}{dur}f)",
+            "detail": f"{who} paused in dialog/time-stop for {dur}f starting at +{rel}f",
+            "rel_frame": rel,
+            "a_frame": fa,
+            "b_frame": fb,
+            "dist": round(math.dist((px_a[fa], py_a[fa], pz_a[fa]), (px_b[fb], py_b[fb], pz_b[fb])), 1),
+            "a_action": act_name(acts_a[fa]),
+            "b_action": act_name(acts_b[fb]),
+            "severity": "high" if dur >= 20 else "warn",
+        })
+
+    # 5. Peak position divergence (if > 30u)
+    if peak_pos is not None and peak_dist > 30.0:
+        rel, fa, fb, dist, aa, ab = peak_pos
+        events.append({
+            "kind": "peak_pos_div",
+            "label": f"Peak separation {dist:.0f}u (+{rel}f)",
+            "detail": f"Max 3D separation {dist:.1f}u at +{rel}f: {label_a} {act_name(aa)} vs {label_b} {act_name(ab)}",
+            "rel_frame": rel,
+            "a_frame": fa,
+            "b_frame": fb,
+            "dist": round(dist, 1),
+            "a_action": act_name(aa),
+            "b_action": act_name(ab),
+            "severity": "high" if dist >= 300 else "warn",
+        })
+
+    # 6. Star grab event
+    d_gp = len_a - len_b
+    events.append({
+        "kind": "star_grab",
+        "label": f"Star grab ({d_gp:+d}f gp)",
+        "detail": f"{label_a} grabs at f{a_end} ({len_a}f gp) vs {label_b} f{b_end} ({len_b}f gp)",
+        "rel_frame": min(len_a, len_b),
+        "a_frame": a_end,
+        "b_frame": b_end,
+        "dist": round(
+            math.dist(
+                (px_a[min(max_a, a_end)], py_a[min(max_a, a_end)], pz_a[min(max_a, a_end)]),
+                (px_b[min(max_b, b_end)], py_b[min(max_b, b_end)], pz_b[min(max_b, b_end)]),
+            ),
+            1,
+        ),
+        "a_action": act_name(acts_a[min(max_a, a_end)]),
+        "b_action": act_name(acts_b[min(max_b, b_end)]),
+        "severity": "high" if abs(d_gp) >= 15 else ("warn" if d_gp != 0 else "info"),
+    })
+
+    # Sort events chronologically by rel_frame
+    events.sort(key=lambda e: (e["rel_frame"], 0 if e["kind"] == "selector_pad" else 1))
+
+    return {
+        "align_a": a0,
+        "align_b": b0,
+        "visit_len": visit_len,
+        "len_a": len_a,
+        "len_b": len_b,
+        "max_pos_dist": round(peak_dist, 1),
+        "diverged_frames": diverged_frames,
+        "time_stop_a": ts_count_a,
+        "time_stop_b": ts_count_b,
+        "events": events,
+        "curve": curve,
+    }
+
+
+def update_replays_index(jp_filename: str, jp_frames: int, star120_frame: int, grand_frame: int, us_frames: int):
+    """Add or update the live JP 120-star entry at the top of public/replays/index.json."""
+    if not INDEX_JSON.exists():
+        return
+    entries = json.loads(INDEX_JSON.read_text(encoding="utf-8"))
+    delta_f = jp_frames - us_frames
+    mins = jp_frames / 30.0 / 60.0
+    sec = (jp_frames / 30.0) % 60.0
+    m_i = int(mins)
+    d_sec = abs(delta_f) / 30.0
+    title = f"JP 120-star run, live master: {jp_frames:,} frames ({m_i}:{sec:04.1f}), Grand Star"
+    desc = (
+        f"Live Japanese-ROM 120-star master, from power-on to the Grand Star, {jp_frames:,} frames "
+        f"({m_i}:{sec:04.1f}). That is {delta_f:+d} frames ({d_sec:.1f}s) vs the US TASVideos 7310M WR "
+        f"({us_frames:,} frames). Built with oss2 (atlas_search) and Frame-0 splicing, zero RAM edits: "
+        f"120 stars at frame {star120_frame:,}, Grand Star at {grand_frame:,}. Plays on the JP ROM."
+    )
+    new_entry = {
+        "date": datetime.date.today().isoformat(),
+        "title": title,
+        "description": desc,
+        "file": f"obrrt2/{jp_filename}",
+        "start": 0,
+        "important": True,
+        "links": [
+            {"label": "Live Star Frame Delta & Side-by-Side Comparison (?delta=1)", "url": "?delta=1"},
+        ],
+    }
+
+    # Replace existing live entry if present, else prepend before old WIP entries
+    replaced = False
+    for i, e in enumerate(entries):
+        if isinstance(e, dict) and e.get("file", "").startswith("obrrt2/jp120-live-"):
+            entries[i] = new_entry
+            replaced = True
+            break
+    if not replaced:
+        entries.insert(0, new_entry)
+
+    INDEX_JSON.write_text(json.dumps(entries, indent=1) + "\n", encoding="utf-8")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Generate star_delta.json and copy verified replays for sm64-viewer.")
+    ap.add_argument("--jp-master", type=Path, default=DEFAULT_JP_MASTER)
+    ap.add_argument("--us-ref", type=Path, default=DEFAULT_US_REF)
+    ap.add_argument("--no-copy", action="store_true", help="Skip copying .m64 files into public/replays/")
+    ap.add_argument("--no-index", action="store_true", help="Skip updating public/replays/index.json")
+    args = ap.parse_args()
+
+    print(f"[1/4] Replaying JP master: {args.jp_master}")
+    jp = replay_full_trace(args.jp_master, forced_rom="jp", record_trace=True)
+    assert len(jp["visits"]) == 121, f"Expected 121 visits (120 stars + Grand Star) in JP master, got {len(jp['visits'])}"
+    print(f"      JP PASS: {jp['inputs']}f, 120★@{jp['visits'][119]['star_frame']}, Grand@{jp['grand_star_frame']}")
+
+    print(f"[2/4] Replaying US 7310M reference: {args.us_ref}")
+    us = replay_full_trace(args.us_ref, forced_rom="us", record_trace=True)
+    assert len(us["visits"]) == 121, f"Expected 121 visits (120 stars + Grand Star) in US ref, got {len(us['visits'])}"
+    print(f"      US PASS: {us['inputs']}f, 120★@{us['visits'][119]['star_frame']}, Grand@{us['grand_star_frame']}")
+
+    jp_out_name = f"jp120-live-{jp['inputs']}.m64"
+    us_out_name = f"us120-7310m-{us['inputs']}.m64"
+
+    if not args.no_copy:
+        REPLAYS_OBRRT2.mkdir(parents=True, exist_ok=True)
+        REPLAYS_UNMERGED.mkdir(parents=True, exist_ok=True)
+        # Clean older jp120-live-*.m64 if frame count changed
+        for old in REPLAYS_OBRRT2.glob("jp120-live-*.m64"):
+            if old.name != jp_out_name:
+                old.unlink()
+        # Clean stale unmerged replays so already-merged wins don't linger
+        for old in REPLAYS_UNMERGED.glob("*.m64"):
+            old.unlink()
+        shutil.copy2(args.jp_master, REPLAYS_OBRRT2 / jp_out_name)
+        shutil.copy2(args.us_ref, REPLAYS_OBRRT2 / us_out_name)
+
+    # Index US visits by (course, mask)
+    us_by_key = {(v["course"], v["mask"]): v for v in us["visits"]}
+    jp_by_key = {(v["course"], v["mask"]): v for v in jp["visits"]}
+
+    print("[3/4] Computing per-star deltas and frame-exact divergence moments (1..121)...")
+    stars_out = []
+    tot_gp_delta = 0
+    tot_sel_pad = 0
+    tot_hub_delta = 0
+    tot_exit_delta = 0
+    stars_faster = 0
+    stars_tied = 0
+    stars_slower = 0
+
+    prev_jp_sf = 0
+    prev_us_sf = 0
+    for idx, jv in enumerate(jp["visits"], start=1):
+        key = (jv["course"], jv["mask"])
+        uv = us_by_key[key]
+
+        d_cum = jv["star_frame"] - uv["star_frame"]
+        d_gp = (jv["gp"] - uv["gp"]) if (jv["gp"] is not None and uv["gp"] is not None) else None
+        d_sel = (jv["sel"] - uv["sel"]) if (jv["sel"] is not None and uv["sel"] is not None) else None
+        d_hub = (jv["hub"] - uv["hub"]) if (jv["hub"] is not None and uv["hub"] is not None) else None
+        d_exit = (jv["exit"] - uv["exit"]) if (jv["exit"] is not None and uv["exit"] is not None) else None
+        d_visit = (jv["star_frame"] - prev_jp_sf) - (uv["star_frame"] - prev_us_sf)
+        prev_jp_sf = jv["star_frame"]
+        prev_us_sf = uv["star_frame"]
+
+        if d_gp is not None:
+            tot_gp_delta += d_gp
+            if d_gp < 0:
+                stars_faster += 1
+            elif d_gp == 0:
+                stars_tied += 1
+            else:
+                stars_slower += 1
+        if jv["sel_pad"]:
+            tot_sel_pad += jv["sel_pad"]
+        if d_hub is not None:
+            tot_hub_delta += d_hub
+        if d_exit is not None:
+            tot_exit_delta += d_exit
+
+        div = compute_visit_divergence(jv, jp["trace"], uv, us["trace"], "JP", "US", align_mode="spawn")
+
+        stars_out.append({
+            "index": idx,
+            "star_num": jv["star_num"],
+            "key": f"{jv['course']}:{jv['mask']}",
+            "course": jv["course"],
+            "course_name": COURSE_FULL_NAMES.get(jv["course"], jv["course"]),
+            "mask": jv["mask"],
+            "star_label": STAR_LABELS.get(key, f"{jv['course']} {jv['mask']}"),
+            "level": jv["level"],
+            "area": jv["area"],
+            "is_grand_star": jv["is_grand_star"],
+            "is_main_course": jv["is_main_course"],
+            "jp": {
+                "star_frame": jv["star_frame"],
+                "load_frame": jv["load_frame"],
+                "spawn_frame": jv["spawn_frame"],
+                "exit": jv["exit"],
+                "hub": jv["hub"],
+                "sel": jv["sel"],
+                "sel_pad": jv["sel_pad"],
+                "gp": jv["gp"],
+                "spawn_rng": jv["spawn_rng"],
+            },
+            "us": {
+                "star_frame": uv["star_frame"],
+                "load_frame": uv["load_frame"],
+                "spawn_frame": uv["spawn_frame"],
+                "exit": uv["exit"],
+                "hub": uv["hub"],
+                "sel": uv["sel"],
+                "sel_pad": uv["sel_pad"],
+                "gp": uv["gp"],
+                "spawn_rng": uv["spawn_rng"],
+            },
+            "delta": {
+                "cumulative": d_cum,
+                "gp": d_gp,
+                "sel": d_sel,
+                "hub": d_hub,
+                "exit": d_exit,
+                "visit_total": d_visit,
+            },
+            "divergence": div,
+            "unmerged_ids": [],
+        })
+
+    # Index stars_out by key for attaching unmerged_ids
+    star_entry_by_key = {s["key"]: s for s in stars_out}
+
+    print("[4/4] Verifying and analyzing unmerged candidates from Frame 0...")
+    unmerged_out = []
+    unmerged_raw_save = 0
+    for spec in UNMERGED_SPECS:
+        src = spec["src"]
+        if not src.exists():
+            print(f"      SKIP missing {spec['id']}: {src}")
+            continue
+        cand = replay_full_trace(src, forced_rom="jp", record_trace=True)
+        cand_by_key = {(v["course"], v["mask"]): v for v in cand["visits"]}
+        pkey = spec["primary"]
+        if pkey not in cand_by_key or pkey not in jp_by_key:
+            print(f"      SKIP {spec['id']}: primary star {pkey} not reached")
+            continue
+
+        cv = cand_by_key[pkey]
+        mv = jp_by_key[pkey]
+        d_sf = cv["star_frame"] - mv["star_frame"]
+        d_gp = (cv["gp"] - mv["gp"]) if (cv["gp"] is not None and mv["gp"] is not None) else None
+        d_sel = (cv["sel"] - mv["sel"]) if (cv["sel"] is not None and mv["sel"] is not None) else None
+        d_hub = (cv["hub"] - mv["hub"]) if (cv["hub"] is not None and mv["hub"] is not None) else None
+
+        metric = spec["metric"]
+        if metric == "star_frame":
+            save = d_sf
+            same_prefix = True
+        elif metric == "gp":
+            save = d_gp if d_gp is not None else 0
+            same_prefix = (d_sf == save)
+        elif metric == "visit_gp":
+            c_tot = sum((cand_by_key[sk]["gp"] or 0) for sk in spec["stars"] if sk in cand_by_key)
+            m_tot = sum((jp_by_key[sk]["gp"] or 0) for sk in spec["stars"] if sk in jp_by_key)
+            save = c_tot - m_tot
+            same_prefix = (d_sf == save)
+        elif metric == "hub":
+            save = d_hub if d_hub is not None else 0
+            same_prefix = (d_sf == save)
+        elif metric == "sel":
+            save = d_sel if d_sel is not None else 0
+            same_prefix = (d_sf == save)
+        else:
+            save = d_sf
+            same_prefix = True
+
+        if save >= 0:
+            print(f"      SKIP {spec['id']}: not faster than current master (save={save:+d}f on {metric})")
+            continue
+
+        # Also check primary visit alignment (for selector-pad or hub wins, align at load/spawn)
+        align_m = "load" if (d_sel and d_sel < 0 and cv.get("load_frame") and mv.get("load_frame")) else "spawn"
+        # For dual-star visits (100c + S2/S3/S4/S5), use the first star's spawn so we show the entire visit!
+        first_key = spec["stars"][0]
+        cv_start = cand_by_key.get(first_key, cv)
+        mv_start = jp_by_key.get(first_key, mv)
+        cv_span = dict(cv)
+        mv_span = dict(mv)
+        if cv_start is not cv and cv_start.get("spawn_frame") is not None:
+            cv_span["spawn_frame"] = cv_start["spawn_frame"]
+            cv_span["load_frame"] = cv_start.get("load_frame")
+            cv_span["sel"] = cv_start.get("sel")
+        if mv_start is not mv and mv_start.get("spawn_frame") is not None:
+            mv_span["spawn_frame"] = mv_start["spawn_frame"]
+            mv_span["load_frame"] = mv_start.get("load_frame")
+            mv_span["sel"] = mv_start.get("sel")
+
+        div_vs_master = compute_visit_divergence(
+            cv_span, cand["trace"], mv_span, jp["trace"], "Unmerged", "Merged JP", align_mode=align_m
+        )
+
+        # Also compute divergence vs US 7310M!
+        uv = us_by_key[pkey]
+        uv_start = us_by_key.get(first_key, uv)
+        uv_span = dict(uv)
+        if uv_start is not uv and uv_start.get("spawn_frame") is not None:
+            uv_span["spawn_frame"] = uv_start["spawn_frame"]
+            uv_span["load_frame"] = uv_start.get("load_frame")
+            uv_span["sel"] = uv_start.get("sel")
+        div_vs_us = compute_visit_divergence(
+            cv_span, cand["trace"], uv_span, us["trace"], "Unmerged", "US 7310M", align_mode=align_m
+        )
+
+        if not args.no_copy:
+            shutil.copy2(src, REPLAYS_UNMERGED / spec["out_name"])
+
+        star_keys_str = [f"{c}:{m}" for c, m in spec["stars"]]
+        primary_key_str = f"{pkey[0]}:{pkey[1]}"
+        primary_entry = star_entry_by_key[primary_key_str]
+
+        for sk in star_keys_str:
+            if sk in star_entry_by_key and spec["id"] not in star_entry_by_key[sk]["unmerged_ids"]:
+                star_entry_by_key[sk]["unmerged_ids"].append(spec["id"])
+
+        unmerged_raw_save += save
+        rec = {
+            "id": spec["id"],
+            "label": spec["label"],
+            "stars": star_keys_str,
+            "primary_key": primary_key_str,
+            "primary_index": primary_entry["index"],
+            "file": f"obrrt2/unmerged/{spec['out_name']}",
+            "source_name": src.name,
+            "version": "jp",
+            "frames": cand["inputs"],
+            "total_stars": len(cand["visits"]),
+            "save_frames": save,
+            "metric": metric,
+            "same_prefix": same_prefix,
+            "status": spec["status"],
+            "note": spec["note"],
+            "cand_spawn_frame": cv_span["spawn_frame"],
+            "cand_star_frame": cv["star_frame"],
+            "master_spawn_frame": mv_span["spawn_frame"],
+            "master_star_frame": mv["star_frame"],
+            "delta_star_frame": d_sf,
+            "delta_gp": d_gp,
+            "delta_sel": d_sel,
+            "delta_hub": d_hub,
+            "end_rng": cand["end_rng"],
+            "divergence_vs_master": div_vs_master,
+            "divergence_vs_us": div_vs_us,
+        }
+        unmerged_out.append(rec)
+        print(f"      OK {spec['id']:<14} save={save:+d}f ({metric}) | {cand['inputs']}f ({len(cand['visits'])}★) -> {spec['out_name']}")
+
+    payload = {
+        "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "jp_master": {
+            "title": f"JP 120★ Live Master ({jp['inputs']:,}f)",
+            "file": f"obrrt2/{jp_out_name}",
+            "version": "jp",
+            "frames": jp["inputs"],
+            "star_120_frame": jp["visits"][119]["star_frame"],
+            "grand_star_frame": jp["grand_star_frame"],
+            "stars": 120,
+        },
+        "us_ref": {
+            "title": f"US 120★ WR 7310M ({us['inputs']:,}f)",
+            "file": f"obrrt2/{us_out_name}",
+            "version": "us",
+            "frames": us["inputs"],
+            "star_120_frame": us["visits"][119]["star_frame"],
+            "grand_star_frame": us["grand_star_frame"],
+            "stars": 120,
+        },
+        "summary": {
+            "total_delta": jp["inputs"] - us["inputs"],
+            "grand_star_delta": jp["grand_star_frame"] - us["grand_star_frame"],
+            "star_120_delta": jp["visits"][119]["star_frame"] - us["visits"][119]["star_frame"],
+            "gp_delta": tot_gp_delta,
+            "sel_pad_total": tot_sel_pad,
+            "hub_delta": tot_hub_delta,
+            "exit_delta": tot_exit_delta,
+            "stars_faster": stars_faster,
+            "stars_tied": stars_tied,
+            "stars_slower": stars_slower,
+            "unmerged_count": len(unmerged_out),
+            "unmerged_raw_save": unmerged_raw_save,
+            "unmerged_same_prefix_save": sum(u["save_frames"] for u in unmerged_out if u["same_prefix"]),
+            "projected_after_unmerged": jp["inputs"] + unmerged_raw_save,
+        },
+        "stars": stars_out,
+        "unmerged": unmerged_out,
+    }
+
+    DELTA_JSON_OUT.parent.mkdir(parents=True, exist_ok=True)
+    DELTA_JSON_OUT.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+    size_kb = DELTA_JSON_OUT.stat().st_size / 1024.0
+    print(f"\nWrote {DELTA_JSON_OUT} ({size_kb:.1f} KB)")
+    print(
+        f"Summary: JP {jp['inputs']:,}f vs US {us['inputs']:,}f ({jp['inputs'] - us['inputs']:+d}f) | "
+        f"faster={stars_faster} tied={stars_tied} slower={stars_slower} | "
+        f"unmerged={len(unmerged_out)} ({unmerged_raw_save:+d}f pool)"
+    )
+
+    if not args.no_index:
+        update_replays_index(
+            jp_out_name,
+            jp["inputs"],
+            jp["visits"][119]["star_frame"],
+            jp["grand_star_frame"],
+            us["inputs"],
+        )
+        print(f"Updated {INDEX_JSON} with {jp_out_name}")
+
+
+if __name__ == "__main__":
+    main()

@@ -10,6 +10,8 @@ import Oss2View from './oss2/Oss2View';
 import RoutesView from './routes/RoutesView';
 import ArView from './ar/ArView';
 import EvoView from './evo/EvoView';
+import DeltaView from './delta/DeltaView';
+import EmbedPlayer from './delta/EmbedPlayer';
 import { savePending, takePending } from './lib/pending';
 import { regionsFor } from './lib/regions';
 import { VERSION_LABEL, VERSION_NAME, activateVersion, lastVersion } from './lib/roms';
@@ -26,7 +28,7 @@ function setQuery(params) {
   url.search = '';
   // An empty ?tree= or ?oss= still opens that view (its run list).
   for (const [k, v] of Object.entries(params))
-    if (v !== undefined && v !== null && (v !== '' || k === 'tree' || k === 'oss' || k === 'oss2' || k === 'routes' || k === 'ar' || k === 'evo')) url.searchParams.set(k, v);
+    if (v !== undefined && v !== null && (v !== '' || k === 'tree' || k === 'oss' || k === 'oss2' || k === 'routes' || k === 'ar' || k === 'evo' || k === 'delta')) url.searchParams.set(k, v);
   window.history.replaceState(null, '', url);
 }
 
@@ -86,6 +88,7 @@ function Main() {
     if (q.get('back') === 'routes') return { back: 'routes', routes: q.get('routes') ?? '', leg: q.get('leg') ?? undefined };
     if (q.get('back') === 'oss') return { back: 'oss', oss: q.get('oss') ?? '', q: q.get('q') ?? undefined, zone: q.get('zone') ?? undefined, node: q.get('node') ?? undefined };
     if (q.get('back') === 'oss2') return { back: 'oss2', oss2: q.get('oss2') || '1', page: q.get('page') ?? undefined, level: q.get('level') ?? undefined, area: q.get('area') ?? undefined, facet: q.get('facet') ?? undefined };
+    if (q.get('back') === 'delta') return { back: 'delta', delta: '1' };
     return null;
   });
 
@@ -234,6 +237,12 @@ function Main() {
   const makePlayer = useCallback(
     (rep, onChange) => {
       const p = new Player(rep.pads, onChange, backTo?.back === 'evo' ? { headless: false } : undefined);
+      const origPlan = p.planHeadless.bind(p);
+      p.planHeadless = (target) => {
+        const plan = origPlan(target);
+        if (!plan) return null;
+        return { ...plan, wt: Math.max(1, Math.min(plan.wt, target - 45)) };
+      };
       const attach = p.attach.bind(p);
       p.attach = async (container) => {
         await attach(container);
@@ -281,6 +290,12 @@ function Main() {
   const openEvo = () => {
     setQuery({ evo: '' });
     setEvo({ task: '' });
+  };
+
+  const openDelta = () => {
+    const dest = new URL(window.location.href);
+    dest.search = '?delta=1';
+    window.location.href = dest.toString();
   };
 
   if (preparing)
@@ -381,7 +396,7 @@ function Main() {
         }}
       />
     );
-  if (!replay) return <ReplayPicker onFile={loadFile} onUrl={loadUrl} onTree={openTree} onOss={openOss} onOss2={openOss2} onRoutes={openRoutes} onAr={openAr} onEvo={openEvo} error={error} />;
+  if (!replay) return <ReplayPicker onFile={loadFile} onUrl={loadUrl} onTree={openTree} onOss={openOss} onOss2={openOss2} onRoutes={openRoutes} onAr={openAr} onEvo={openEvo} onDelta={openDelta} error={error} />;
   return (
     <>
       <Viewer
@@ -390,7 +405,7 @@ function Main() {
         onRewind={rewind}
         onClose={close}
         playerOptions={backTo?.back === 'evo' ? { headless: false } : undefined}
-        backLabel={backTo ? ({ oss: '← Cells', oss2: '← Atlas', routes: '← Route', ar: '← Session', evo: '← Evolution' }[backTo.back] ?? '← Tree') : '← Replays'}
+        backLabel={backTo ? ({ oss: '← Cells', oss2: '← Atlas', routes: '← Route', ar: '← Session', evo: '← Evolution', delta: '← Delta' }[backTo.back] ?? '← Tree') : '← Replays'}
         makePlayer={makePlayer}
         topbarExtra={(view) => (
           <>
@@ -424,6 +439,32 @@ function Main() {
 
 export default function App() {
   const q = new URLSearchParams(window.location.search);
+  if (q.get('embed') === '1') {
+    return <EmbedPlayer />;
+  }
+  if (q.has('delta') && !q.get('m64')) {
+    const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+    return (
+      <DeltaView
+        initialStarKey={q.get('star') || ''}
+        onOpenSolo={({ file, version, start, title }) => {
+          const dest = new URL(window.location.href);
+          dest.search = '';
+          dest.searchParams.set('m64', `${base}replays/${file}`);
+          if (version) dest.searchParams.set('version', version);
+          if (start > 0) dest.searchParams.set('start', String(start));
+          if (title) dest.searchParams.set('title', title);
+          dest.searchParams.set('back', 'delta');
+          dest.searchParams.set('delta', '1');
+          window.location.href = dest.toString();
+        }}
+        onBack={() => {
+          setQuery({});
+          window.location.reload();
+        }}
+      />
+    );
+  }
   if (q.has('oss2') && !q.get('m64')) {
     return (
       <Oss2View

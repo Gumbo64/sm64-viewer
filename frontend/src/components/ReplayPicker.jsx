@@ -138,11 +138,20 @@ function TimelineEntry({ ex, onUrl }) {
       {ex.image && <img className="tl-image" src={ex.image.startsWith('http') ? ex.image : `${BASE}${ex.image}`} alt={ex.alt ?? ex.title} />}
       {links.length > 0 && (
         <div className="tl-links">
-          {links.map((l) => (
-            <a key={l.url} className="video-link small" href={l.url} target="_blank" rel="noreferrer">
-              {l.label} ↗
-            </a>
-          ))}
+          {links.map((l) => {
+            const internal = l.url.startsWith('?');
+            return (
+              <a
+                key={l.url}
+                className="video-link small"
+                href={internal ? `${BASE}${l.url}` : l.url}
+                target={internal ? undefined : '_blank'}
+                rel={internal ? undefined : 'noreferrer'}
+              >
+                {l.label} {internal ? '▸' : '↗'}
+              </a>
+            );
+          })}
         </div>
       )}
     </>
@@ -306,7 +315,7 @@ function ResultTable({ table, onUrl, title }) {
 }
 
 /** Start screen: open a file, pick a bundled example, or load from a URL. */
-export default function ReplayPicker({ onFile, onUrl, onTree, onOss, onOss2, onRoutes, onAr, onEvo, error }) {
+export default function ReplayPicker({ onFile, onUrl, onTree, onOss, onOss2, onRoutes, onAr, onEvo, onDelta, error }) {
   const [examples, setExamples] = useState([]);
   const [url, setUrl] = useState('');
   const [prefs, setPrefs] = useState(loadPrefs);
@@ -336,6 +345,16 @@ export default function ReplayPicker({ onFile, onUrl, onTree, onOss, onOss2, onR
         <div className="tl-head">
           <h1>Load a replay</h1>
           <div className="tl-links">
+          {onDelta && (
+            <button
+              className="primary"
+              onClick={onDelta}
+              title="Live 120-star + Grand Star frame delta (Merged JP vs US 7310M + Unmerged wins), side-by-side dual WASM player, and divergence highlighter"
+              data-testid="open-delta-btn"
+            >
+              ★ Star Delta &amp; Dual ▸
+            </button>
+          )}
           {onTree && (
             <button className="toggle" onClick={onTree} title="The Objective-RRT search trees, live">
               Search trees ▸

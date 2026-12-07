@@ -1,5 +1,19 @@
 [
  {
+  "date": "2026-12-07",
+  "title": "JP 120-star run, live master: 129,340 frames (71:51.3), Grand Star",
+  "description": "Live Japanese-ROM 120-star master, from power-on to the Grand Star, 129,340 frames (71:51.3). That is +532 frames (17.7s) vs the US TASVideos 7310M WR (128,808 frames). Built with oss2 (atlas_search) and Frame-0 splicing, zero RAM edits: 120 stars at frame 128,037, Grand Star at 129,340. Plays on the JP ROM.",
+  "file": "obrrt2/jp120-live-129340.m64",
+  "start": 0,
+  "important": true,
+  "links": [
+   {
+    "label": "Live Star Frame Delta & Side-by-Side Comparison (?delta=1)",
+    "url": "?delta=1"
+   }
+  ]
+ },
+ {
   "date": "2026-12-04",
   "title": "JP 120-star run, WIP: 134,755 frames (74:51.8), Grand Star",
   "description": "Work-in-progress Japanese-ROM 120-star run, from power-on to the Grand Star, 134,755 frames (74:51.8). That is 5,947 frames (3:18.2) slower than the US TASVideos 7310M run (128,808 frames). Built with oss2 (atlas_search) per-visit searches and Frame-0 splicing, guided by the US run. Verified from power-on with zero RAM edits: 120 stars at frame 133,452, Grand Star at 134,755. Plays on the JP ROM (named in the header).",
