@@ -30,6 +30,16 @@
         "note": "Breaks bhvExclamationBox (head Y=-4204) and spawns bhvStar at (-6385, -4165, 5770).",
         "color": "#f5a623"
       }
+    ],
+    "links": [
+      {
+        "label": "Download for Mupen64-RR with pss_hsg.st (.m64, start_type=1)",
+        "url": "https://gumbo64.github.io/sm64-viewer/replays/obrrt2/pss-0xa-box-break-savestate.m64"
+      },
+      {
+        "label": "Download WASM/Viewer from-power-on (.m64, US)",
+        "url": "https://gumbo64.github.io/sm64-viewer/replays/obrrt2/pss-0xa-box-break.m64"
+      }
     ]
   },
   {
