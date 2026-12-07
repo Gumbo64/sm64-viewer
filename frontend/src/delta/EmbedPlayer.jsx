@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Player, parseReplay } from 'sm64-binds-frontend/replay';
 import { VERSION_LABEL, VERSION_NAME, activateVersion, storedVersions } from '../lib/roms';
+import { enhancePlayer } from '../lib/safePlayer';
 import './delta.css';
 
 function postParent(msg) {
@@ -30,10 +31,12 @@ export default function EmbedPlayer() {
   const m64Url = q.get('m64') || '';
   const wantedVersion = q.get('version') === 'jp' ? 'jp' : 'us';
   const startFrame = Math.max(0, Number(q.get('start')) || 0);
+  const startLand = q.get('land') != null ? Math.max(0, Number(q.get('land')) || 0) : null;
   const label = q.get('label') || '';
 
   const containerRef = useRef(null);
   const playerRef = useRef(null);
+  const safeCtrlRef = useRef(null);
   const resumeAfterSeekRef = useRef(false);
   const lastPostRef = useRef(0);
   const prevSeekingRef = useRef(false);
@@ -107,16 +110,9 @@ export default function EmbedPlayer() {
         };
 
         player = new Player(pads, onChange);
-        // Land portable states 45 frames before the target so any level-warp transition
-        // at `target` executes naturally on the visual engine (prevents mid-warp hangs).
-        const origPlan = player.planHeadless.bind(player);
-        player.planHeadless = (target) => {
-          const plan = origPlan(target);
-          if (!plan) return null;
-          return { ...plan, wt: Math.max(1, Math.min(plan.wt, target - 45)) };
-        };
-        // Skip background full-movie trail fill in dual mode so two panes never compete for CPU.
-        player.fillDone = true;
+        const safeCtrl = enhancePlayer(player, { checkpointEvery: 60, rawMaxSpan: 3500 });
+        safeCtrl.setSafeLand(startLand);
+        safeCtrlRef.current = safeCtrl;
         playerRef.current = player;
         await player.attach(containerRef.current);
         if (cancelled) {
@@ -163,8 +159,9 @@ export default function EmbedPlayer() {
       cancelled = true;
       player?.dispose();
       playerRef.current = null;
+      safeCtrlRef.current = null;
     };
-  }, [m64Url, slot, startFrame, wantedVersion]);
+  }, [m64Url, slot, startFrame, startLand, wantedVersion]);
 
   useEffect(() => {
     const onMessage = (e) => {
@@ -200,6 +197,9 @@ export default function EmbedPlayer() {
         }
         case 'seek': {
           const target = Math.max(0, Math.min(p.pads.length, Math.round(Number(m.frame) || 0)));
+          if (m.safeLand !== undefined) {
+            safeCtrlRef.current?.setSafeLand(m.safeLand);
+          }
           p.pause();
           resumeAfterSeekRef.current = !!m.playAfter;
           const ok = p.seek(target);

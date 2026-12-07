@@ -16,6 +16,7 @@ import { savePending, takePending } from './lib/pending';
 import { regionsFor } from './lib/regions';
 import { VERSION_LABEL, VERSION_NAME, activateVersion, lastVersion } from './lib/roms';
 import { chooseVersion } from './lib/version';
+import { enhancePlayer } from './lib/safePlayer';
 
 async function makeReplay(name, buffer, source) {
   const { pads, header } = parseReplay(buffer);
@@ -237,12 +238,9 @@ function Main() {
   const makePlayer = useCallback(
     (rep, onChange) => {
       const p = new Player(rep.pads, onChange, backTo?.back === 'evo' ? { headless: false } : undefined);
-      const origPlan = p.planHeadless.bind(p);
-      p.planHeadless = (target) => {
-        const plan = origPlan(target);
-        if (!plan) return null;
-        return { ...plan, wt: Math.max(1, Math.min(plan.wt, target - 45)) };
-      };
+      const safe = enhancePlayer(p, { checkpointEvery: 120, rawMaxSpan: 3500 });
+      const landParam = new URLSearchParams(window.location.search).get('land');
+      if (landParam != null) safe.setSafeLand(Number(landParam));
       const attach = p.attach.bind(p);
       p.attach = async (container) => {
         await attach(container);
@@ -447,12 +445,13 @@ export default function App() {
     return (
       <DeltaView
         initialStarKey={q.get('star') || ''}
-        onOpenSolo={({ file, version, start, title }) => {
+        onOpenSolo={({ file, version, start, land, title }) => {
           const dest = new URL(window.location.href);
           dest.search = '';
           dest.searchParams.set('m64', `${base}replays/${file}`);
           if (version) dest.searchParams.set('version', version);
           if (start > 0) dest.searchParams.set('start', String(start));
+          if (land != null && land > 0) dest.searchParams.set('land', String(land));
           if (title) dest.searchParams.set('title', title);
           dest.searchParams.set('back', 'delta');
           dest.searchParams.set('delta', '1');

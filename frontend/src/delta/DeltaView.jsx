@@ -489,6 +489,7 @@ export default function DeltaView({ initialStarKey = '', onOpenSolo, onBack }) {
                                         file: u.file,
                                         version: 'jp',
                                         start: u.cand_spawn_frame ?? 0,
+                                        land: u.divergence_vs_master?.safe_land_a,
                                         title: `Unmerged: ${u.label}`,
                                       })
                                     }
@@ -635,6 +636,7 @@ export default function DeltaView({ initialStarKey = '', onOpenSolo, onBack }) {
                                       file: data.jp_master.file,
                                       version: 'jp',
                                       start: s.jp.spawn_frame ?? Math.max(0, s.jp.star_frame - 300),
+                                      land: s.jp.safe_land,
                                       title: `JP Master: ${s.course} ${s.star_label}`,
                                     })
                                   }
@@ -650,6 +652,7 @@ export default function DeltaView({ initialStarKey = '', onOpenSolo, onBack }) {
                                       file: data.us_ref.file,
                                       version: 'us',
                                       start: s.us.spawn_frame ?? Math.max(0, s.us.star_frame - 300),
+                                      land: s.us.safe_land,
                                       title: `US 7310M: ${s.course} ${s.star_label}`,
                                     })
                                   }
@@ -666,6 +669,7 @@ export default function DeltaView({ initialStarKey = '', onOpenSolo, onBack }) {
                                         file: primaryUnm.file,
                                         version: 'jp',
                                         start: primaryUnm.cand_spawn_frame ?? 0,
+                                        land: primaryUnm.divergence_vs_master?.safe_land_a,
                                         title: `Unmerged: ${primaryUnm.label}`,
                                       })
                                     }

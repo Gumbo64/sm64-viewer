@@ -199,14 +199,85 @@ test(
       assert.equal(unmLeftVer, 'jp', 'Unmerged left should run JP');
       assert.equal(unmRightVer, 'jp', 'Merged JP right should run JP');
 
-      // 8. Click an individual replay button (▶ US) and verify solo viewer opens cleanly with ← Delta back button!
-      console.log('[8] Opening solo US replay...');
+      // 8. Strict bit-exact backward-scrub regression test on CCM:0x10 (Snowman's Lost His Head)
+      //    Previously, rewinding across checkpoint f9936 loaded a mid-level headless portable state
+      //    that desynced Mario by 6,756u into the void (killing him back to Castle hub).
+      console.log('[8] Running strict bit-exact backward-scrub test on CCM:0x10...');
+      await page.getByTestId('dual-btn-CCM:0x10').click();
+      await page.waitForFunction(
+        () => {
+          const text = document.querySelector('.dual-transport')?.innerText ?? '';
+          const playBtn = document.querySelector('[data-testid="dual-play-btn"]');
+          return text.includes('L✓') && text.includes('R✓') && playBtn && !playBtn.disabled;
+        },
+        null,
+        { timeout: 60_000, polling: 300 },
+      );
+
+      // Step forward past f9936 -> f10347, scrub BACKWARDS 3 times (including DivergenceBar clicks),
+      // then re-seek to f10347 and assert 0.0u drift vs exact Frame-0 Python truth (-4345.0, -1344.0, 1988.7)!
+      const ccmLeftFrame = page.frames().find((f) => f.url().includes('slot=left'));
+      const ccmRightFrame = page.frames().find((f) => f.url().includes('slot=right'));
+      assert.ok(ccmLeftFrame && ccmRightFrame, 'Both dual iframes must be present');
+
+      // Wait until initial seek to CCM:0x10 spawn (~9320) finishes
+      await page.waitForFunction(
+        () => {
+          const playBtn = document.querySelector('[data-testid="dual-play-btn"]');
+          return playBtn && !playBtn.disabled;
+        },
+        null,
+        { timeout: 30_000, polling: 250 },
+      );
+
+      // Scrub forward to ~90% of DivergenceBar, then backwards to 60%, backwards to 25%, backwards to 5%, then verify exact f10347!
+      const spark = page.locator('.div-spark-svg');
+      const sbox = await spark.boundingBox();
+      for (const frac of [0.9, 0.6, 0.25, 0.05]) {
+        await page.mouse.click(sbox.x + sbox.width * frac, sbox.y + sbox.height * 0.5);
+        await page.waitForTimeout(200);
+        await page.waitForFunction(
+          () => !document.querySelector('[data-testid="dual-play-btn"]')?.disabled,
+          null,
+          { timeout: 30_000, polling: 200 },
+        );
+      }
+
+      // Now seek Left to exact JP frame 10347 (after 4 backward scrubs!) and verify 0.0u drift & full health!
+      await ccmLeftFrame.evaluate(() => window.__sm64Embed.player.seek(10347));
+      await page.waitForFunction(
+        () => {
+          const f = document.querySelector('iframe[data-slot="left"]')?.contentWindow?.__sm64Embed?.player;
+          return f && !f.seeking && f.frame === 10347;
+        },
+        null,
+        { timeout: 30_000, polling: 200 },
+      );
+      const ccmCheck = await ccmLeftFrame.evaluate(() => {
+        const p = window.__sm64Embed.player;
+        const s = p.state;
+        return { frame: p.frame, lv: s.levelNum, hp: s.health, stars: s.numStars, pos: s.pos };
+      });
+      const ccmDrift = Math.hypot(
+        ccmCheck.pos[0] - -4345.0,
+        ccmCheck.pos[1] - -1344.0,
+        ccmCheck.pos[2] - 1988.7,
+      );
+      console.log(
+        `[8] CCM:0x10 after 4x backward scrubs @10347: lv=${ccmCheck.lv} hp=${ccmCheck.hp} drift=${ccmDrift.toFixed(2)}u`,
+      );
+      assert.equal(ccmCheck.lv, 5, 'Mario must remain in CCM (L5), not ejected to Castle');
+      assert.equal(ccmCheck.hp, 2176, 'Mario must have full health (no damage desync)');
+      assert.ok(ccmDrift < 1.0, `Expected <1u drift vs Frame-0 truth after backward scrubs, got ${ccmDrift.toFixed(2)}u`);
+
+      // 9. Click an individual replay button (▶ US) and verify solo viewer opens cleanly with ← Delta back button!
+      console.log('[9] Opening solo US replay...');
       await page.getByTestId('solo-us-VCUTM:0x01').click();
       await page.locator('.viewer .hud').waitFor({ timeout: 30_000 });
       const backBtnText = await page.locator('.viewer .topbar button').first().innerText();
       assert.equal(backBtnText.trim(), '← Delta', 'Solo viewer opened from Delta should show ← Delta back button');
 
-      // 9. Verify start page (ReplayPicker) has the Star Delta & Dual button + latest 129,340f master entry!
+      // 10. Verify start page (ReplayPicker) has the Star Delta & Dual button + latest 129,340f master entry!
       await page.goto(base, { waitUntil: 'networkidle' });
       await page.getByTestId('open-delta-btn').waitFor({ timeout: 30_000 });
       const pickerText = await page.locator('.card.wide').innerText();
@@ -216,7 +287,9 @@ test(
       console.log(
         `PASS: 121 stars verified, Dual JP(${leftVer})/US(${rightVer}) lockstep OK ` +
           `(L ${lStart}->${lAfterPlay}->${lStepped}, R ${rStart}->${rAfterPlay}->${rStepped}), ` +
-          `live divergence="${divBanner.replace(/\s+/g, ' ').trim()}", Unmerged vs JP OK, solo replay OK!`,
+          `live divergence="${divBanner.replace(/\s+/g, ' ').trim()}", ` +
+          `CCM:0x10 4x backward-scrub drift=${ccmDrift.toFixed(2)}u (hp=${ccmCheck.hp}), ` +
+          `Unmerged vs JP OK, solo replay OK!`,
       );
     } finally {
       await page.close();

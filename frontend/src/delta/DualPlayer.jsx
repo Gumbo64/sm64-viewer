@@ -212,6 +212,7 @@ export default function DualPlayer({
           url: `${BASE}replays/${activeUnmerged.file}`,
           version: 'jp',
           alignFrame: div.align_a,
+          safeLand: div.safe_land_a ?? Math.max(0, div.align_a - 60),
           starFrame: activeUnmerged.cand_star_frame,
         },
         right: {
@@ -221,6 +222,7 @@ export default function DualPlayer({
           url: jpFile,
           version: 'jp',
           alignFrame: div.align_b,
+          safeLand: div.safe_land_b ?? Math.max(0, div.align_b - 60),
           starFrame: activeUnmerged.master_star_frame,
         },
       };
@@ -238,6 +240,7 @@ export default function DualPlayer({
           url: `${BASE}replays/${activeUnmerged.file}`,
           version: 'jp',
           alignFrame: div.align_a,
+          safeLand: div.safe_land_a ?? Math.max(0, div.align_a - 60),
           starFrame: activeUnmerged.cand_star_frame,
         },
         right: {
@@ -247,6 +250,7 @@ export default function DualPlayer({
           url: usFile,
           version: 'us',
           alignFrame: div.align_b,
+          safeLand: div.safe_land_b ?? Math.max(0, div.align_b - 60),
           starFrame: star.us.star_frame,
         },
       };
@@ -263,6 +267,7 @@ export default function DualPlayer({
         url: jpFile,
         version: 'jp',
         alignFrame: div.align_a,
+        safeLand: div.safe_land_a ?? Math.max(0, div.align_a - 60),
         starFrame: star.jp.star_frame,
       },
       right: {
@@ -272,6 +277,7 @@ export default function DualPlayer({
         url: usFile,
         version: 'us',
         alignFrame: div.align_b,
+        safeLand: div.safe_land_b ?? Math.max(0, div.align_b - 60),
         starFrame: star.us.star_frame,
       },
     };
@@ -285,13 +291,13 @@ export default function DualPlayer({
 
   // Keep the initial start frame frozen per iframe mount so switching stars on
   // the SAME pair doesn't change the iframe `src` (we seek via postMessage instead!).
-  const leftInitStartRef = useRef({ key: '', start: 0 });
+  const leftInitStartRef = useRef({ key: '', start: 0, land: 0 });
   if (config && leftInitStartRef.current.key !== leftMountKey) {
-    leftInitStartRef.current = { key: leftMountKey, start: config.left.alignFrame };
+    leftInitStartRef.current = { key: leftMountKey, start: config.left.alignFrame, land: config.left.safeLand };
   }
-  const rightInitStartRef = useRef({ key: '', start: 0 });
+  const rightInitStartRef = useRef({ key: '', start: 0, land: 0 });
   if (config && rightInitStartRef.current.key !== rightMountKey) {
-    rightInitStartRef.current = { key: rightMountKey, start: config.right.alignFrame };
+    rightInitStartRef.current = { key: rightMountKey, start: config.right.alignFrame, land: config.right.safeLand };
   }
 
   const [leftStatus, setLeftStatus] = useState('booting'); // 'booting' | 'ready' | 'missing-rom' | 'error'
@@ -301,6 +307,8 @@ export default function DualPlayer({
   const [speed, setSpeed] = useState(1);
   const [audioSlot, setAudioSlot] = useState(null); // null | 'left' | 'right'
   const [activeEventIdx, setActiveEventIdx] = useState(null);
+  const [dragRel, setDragRel] = useState(null);
+  const barrierRef = useRef(null); // { leftTarget, rightTarget, playAfter } | null
 
   const leftHasRom = config ? storedRoms.includes(config.left.version) : false;
   const rightHasRom = config ? storedRoms.includes(config.right.version) : false;
@@ -359,6 +367,22 @@ export default function DualPlayer({
     return () => window.removeEventListener('message', onMessage);
   }, []);
 
+  // Lockstep seek-barrier: when both panes are seeking to a new relative frame,
+  // wait until BOTH finish seeking and land at their targets before resuming play.
+  useEffect(() => {
+    const b = barrierRef.current;
+    if (!b) return;
+    const leftOk = leftStatus !== 'ready' || (leftState && !leftState.seeking && leftState.frame === b.leftTarget);
+    const rightOk = rightStatus !== 'ready' || (rightState && !rightState.seeking && rightState.frame === b.rightTarget);
+    if (leftOk && rightOk) {
+      barrierRef.current = null;
+      if (b.playAfter) {
+        sendCmd('all', { cmd: 'speed', speed });
+        sendCmd('all', { cmd: 'play' });
+      }
+    }
+  }, [leftState, rightState, leftStatus, rightStatus, sendCmd, speed]);
+
   // When the user picks a different star while the SAME two iframes are already
   // mounted & ready, seek them immediately to the new visit's aligned start!
   const lastStarSeekKeyRef = useRef('');
@@ -368,8 +392,13 @@ export default function DualPlayer({
     if (lastStarSeekKeyRef.current === seekKey) return;
     lastStarSeekKeyRef.current = seekKey;
     setActiveEventIdx(null);
-    if (leftStatus === 'ready') sendCmd('left', { cmd: 'seek', frame: config.left.alignFrame, playAfter: false });
-    if (rightStatus === 'ready') sendCmd('right', { cmd: 'seek', frame: config.right.alignFrame, playAfter: false });
+    barrierRef.current = null;
+    if (leftStatus === 'ready') {
+      sendCmd('left', { cmd: 'seek', frame: config.left.alignFrame, safeLand: config.left.safeLand, playAfter: false });
+    }
+    if (rightStatus === 'ready') {
+      sendCmd('right', { cmd: 'seek', frame: config.right.alignFrame, safeLand: config.right.safeLand, playAfter: false });
+    }
   }, [star?.key, config, activeUnmerged?.id, leftStatus, rightStatus, sendCmd]);
 
   if (!config) return null;
@@ -393,8 +422,11 @@ export default function DualPlayer({
 
   const seekBothRel = (rel, playAfter = false) => {
     const clamped = Math.max(0, Math.min(visitLen, Math.round(rel)));
-    sendCmd('left', { cmd: 'seek', frame: config.left.alignFrame + clamped, playAfter });
-    sendCmd('right', { cmd: 'seek', frame: config.right.alignFrame + clamped, playAfter });
+    const leftTarget = config.left.alignFrame + clamped;
+    const rightTarget = config.right.alignFrame + clamped;
+    barrierRef.current = { leftTarget, rightTarget, playAfter: !!playAfter };
+    sendCmd('left', { cmd: 'seek', frame: leftTarget, safeLand: config.left.safeLand, playAfter: false });
+    sendCmd('right', { cmd: 'seek', frame: rightTarget, safeLand: config.right.safeLand, playAfter: false });
   };
 
   const togglePlay = () => {
@@ -428,8 +460,8 @@ export default function DualPlayer({
     seekBothRel(leadRel, false);
   };
 
-  const leftSrc = `${BASE}?embed=1&slot=left&m64=${encodeURIComponent(config.left.url)}&version=${config.left.version}&start=${leftInitStartRef.current.start}&label=${encodeURIComponent(config.left.shortLabel)}`;
-  const rightSrc = `${BASE}?embed=1&slot=right&m64=${encodeURIComponent(config.right.url)}&version=${config.right.version}&start=${rightInitStartRef.current.start}&label=${encodeURIComponent(config.right.shortLabel)}`;
+  const leftSrc = `${BASE}?embed=1&slot=left&m64=${encodeURIComponent(config.left.url)}&version=${config.left.version}&start=${leftInitStartRef.current.start}&land=${leftInitStartRef.current.land}&label=${encodeURIComponent(config.left.shortLabel)}`;
+  const rightSrc = `${BASE}?embed=1&slot=right&m64=${encodeURIComponent(config.right.url)}&version=${config.right.version}&start=${rightInitStartRef.current.start}&land=${rightInitStartRef.current.land}&label=${encodeURIComponent(config.right.shortLabel)}`;
 
   const gpDelta = div.len_a - div.len_b;
 
@@ -546,6 +578,7 @@ export default function DualPlayer({
                   file: config.left.fileRel,
                   version: config.left.version,
                   start: leftState?.frame ?? config.left.alignFrame,
+                  land: config.left.safeLand,
                   title: config.left.title,
                 })
               }
@@ -598,6 +631,7 @@ export default function DualPlayer({
                   file: config.right.fileRel,
                   version: config.right.version,
                   start: rightState?.frame ?? config.right.alignFrame,
+                  land: config.right.safeLand,
                   title: config.right.title,
                 })
               }
@@ -639,15 +673,30 @@ export default function DualPlayer({
 
       {/* Divergence Sparkline + Synced Scrubber */}
       <div className="dual-timeline-block">
-        <DivergenceBar div={div} currentRel={currentRel} onSeekRel={(r) => seekBothRel(r, false)} />
+        <DivergenceBar div={div} currentRel={dragRel ?? currentRel} onSeekRel={(r) => seekBothRel(r, anyPlaying)} />
         <input
           type="range"
           className="dual-scrubber"
           min={0}
           max={visitLen}
-          value={currentRel}
+          value={dragRel ?? currentRel}
           disabled={!anyReady}
-          onChange={(e) => seekBothRel(Number(e.target.value), false)}
+          onChange={(e) => setDragRel(Number(e.target.value))}
+          onMouseUp={(e) => {
+            const v = Number(e.currentTarget.value);
+            setDragRel(null);
+            seekBothRel(v, anyPlaying);
+          }}
+          onTouchEnd={(e) => {
+            const v = Number(e.currentTarget.value);
+            setDragRel(null);
+            seekBothRel(v, anyPlaying);
+          }}
+          onKeyUp={(e) => {
+            const v = Number(e.currentTarget.value);
+            setDragRel(null);
+            seekBothRel(v, false);
+          }}
           aria-label="Synced visit timeline scrubber"
         />
       </div>

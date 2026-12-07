@@ -383,9 +383,10 @@ def replay_full_trace(path: Path, forced_rom: str | None = None, record_trace: b
         ts_arr = [0] * (n + 1)
         dlg_arr = [-1] * (n + 1)
         lv_arr = [0] * (n + 1)
+        tr_arr = [0] * (n + 1)
         pad_arr = [0] * n
     else:
-        px = py = pz = acts = ts_arr = dlg_arr = lv_arr = pad_arr = None
+        px = py = pz = acts = ts_arr = dlg_arr = lv_arr = tr_arr = pad_arr = None
 
     prev_masks = emu.course_masks()
     prev_stars = emu.st.stars
@@ -427,6 +428,7 @@ def replay_full_trace(path: Path, forced_rom: str | None = None, record_trace: b
             ts_arr[cur_f] = 1 if (st.time_stop != 0 or st.dialog >= 0) else 0
             dlg_arr[cur_f] = int(st.dialog) if st.dialog >= 0 else -1
             lv_arr[cur_f] = lv
+            tr_arr[cur_f] = 1 if st.transition else 0
 
         if lv == 34 and prev_level != 34 and l34_enter_frame is None:
             l34_enter_frame = cur_f
@@ -547,6 +549,7 @@ def replay_full_trace(path: Path, forced_rom: str | None = None, record_trace: b
             "ts": ts_arr,
             "dlg": dlg_arr,
             "lv": lv_arr,
+            "tr": tr_arr,
             "pads": pad_arr,
         }
 
@@ -562,6 +565,34 @@ def replay_full_trace(path: Path, forced_rom: str | None = None, record_trace: b
         "end_rng": f"{emu.st.rng:#06x}",
         "trace": trace,
     }
+
+
+def find_safe_land(tr: dict, target_frame: int, load_frame: int | None = None) -> int:
+    """Find a clean pre-warp Castle Hub frame for lossless headless->visual portable landing.
+
+    Mid-level headless portable states can desync dynamic objects (e.g. CCM snowman),
+    and mid-warp frames (transition != 0) can hang the visual level script. Landing
+    ~60f before course entry in Castle Hub (transition == 0, act != 0x1300) lets the
+    visual engine execute the painting warp naturally and stay 0.000u bit-exact.
+    """
+    n = tr["n"]
+    lv = tr["lv"]
+    tr_arr = tr["tr"]
+    acts = tr["acts"]
+
+    anchor = min(load_frame, target_frame) if (load_frame is not None and load_frame > 0) else target_frame
+    anchor = max(0, min(n, anchor))
+    # First prefer a clean HUB_LEVELS frame 45..2600 frames before `anchor` (handles follow-up stars like 100c->S2 too!).
+    hi = max(0, anchor - 45)
+    lo = max(120, anchor - 2600)
+    for f in range(hi, lo - 1, -1):
+        if lv[f] in HUB_LEVELS and tr_arr[f] == 0 and acts[f] != 0x1300:
+            return f
+    # Fallback: any non-transition frame 45..400 frames earlier
+    for f in range(hi, max(120, anchor - 400) - 1, -1):
+        if tr_arr[f] == 0 and acts[f] != 0x1300:
+            return f
+    return max(0, anchor - 60)
 
 
 def compute_visit_divergence(
@@ -806,6 +837,8 @@ def compute_visit_divergence(
     return {
         "align_a": a0,
         "align_b": b0,
+        "safe_land_a": find_safe_land(tr_a, a0, v_a.get("load_frame")),
+        "safe_land_b": find_safe_land(tr_b, b0, v_b.get("load_frame")),
         "visit_len": visit_len,
         "len_a": len_a,
         "len_b": len_b,
@@ -956,6 +989,7 @@ def main():
                 "star_frame": jv["star_frame"],
                 "load_frame": jv["load_frame"],
                 "spawn_frame": jv["spawn_frame"],
+                "safe_land": div["safe_land_a"],
                 "exit": jv["exit"],
                 "hub": jv["hub"],
                 "sel": jv["sel"],
@@ -967,6 +1001,7 @@ def main():
                 "star_frame": uv["star_frame"],
                 "load_frame": uv["load_frame"],
                 "spawn_frame": uv["spawn_frame"],
+                "safe_land": div["safe_land_b"],
                 "exit": uv["exit"],
                 "hub": uv["hub"],
                 "sel": uv["sel"],
