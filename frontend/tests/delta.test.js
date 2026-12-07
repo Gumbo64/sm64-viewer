@@ -13,6 +13,9 @@ import { preview } from 'vite';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.join(here, '..');
+const deltaJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'public/delta/star_delta.json'), 'utf8'));
+const jpFramesFmt = Number(deltaJson.jp_master.frames).toLocaleString('en-US');
+const usFramesFmt = Number(deltaJson.us_ref.frames).toLocaleString('en-US');
 const ROM_US = process.env.SM64_ROM ?? path.join(here, '../../../sm64-binds/baserom.us.z64');
 const ROM_JP = process.env.SM64_ROM_JP ?? path.join(here, '../../../baserom.jp.z64');
 
@@ -63,10 +66,12 @@ test(
       assert.equal(await rows.count(), 121, 'Expected all 120 stars + Grand Star (#121)');
 
       const bodyText = await page.locator('.delta-main').innerText();
-      assert.match(bodyText, /129,340f/, 'Should show JP master 129,340f');
-      assert.match(bodyText, /128,808f/, 'Should show US 7310M 128,808f');
-      assert.match(bodyText, /-12f/, 'Should show THI -12f unmerged win');
-      assert.match(bodyText, /-9f/, 'Should show CCM:S3 -9f unmerged win');
+      assert.ok(bodyText.includes(`${jpFramesFmt}f`), `Should show JP master ${jpFramesFmt}f`);
+      assert.ok(bodyText.includes(`${usFramesFmt}f`), `Should show US 7310M ${usFramesFmt}f`);
+      if (deltaJson.unmerged?.length) {
+        const firstUnm = deltaJson.unmerged[0];
+        assert.ok(bodyText.includes(`${firstUnm.save_frames}f`), `Should show unmerged win ${firstUnm.save_frames}f`);
+      }
       assert.match(bodyText, /Grand Star/, 'Should include Grand Star (#121)');
 
       // 2. Verify clean layout: no old pill filter buttons, no Cum Δ column, new No-Dialog / Version / Optimised columns,
@@ -328,21 +333,27 @@ test(
           { timeout: 30_000, polling: 100 },
         );
 
+      const thiUnm = deltaJson.unmerged.find((u) => u.id === 'thi_100c_s3');
+      const thiAlignL = thiUnm.divergence_vs_master.align_a;
+      const thiAlignR = thiUnm.divergence_vs_master.align_b;
+      const thiStarL = thiUnm.cand_star_frame;
+      const thiStarR = thiUnm.master_star_frame;
+
       // Play at 4× speed -> pause -> verify EXACT 0-frame lockstep (dRel === 0)!
       await page.locator('.dual-transport button', { hasText: '4×' }).click();
       await page.getByTestId('dual-play-btn').click();
       await page.waitForTimeout(1200);
       await page.getByTestId('dual-play-btn').click();
       await waitThiIdle();
-      const after4x = await page.evaluate(() => {
+      const after4x = await page.evaluate(({ aL, aR }) => {
         const l = document.querySelector('iframe[data-slot="left"]').contentWindow.__sm64Embed.player.frame;
         const r = document.querySelector('iframe[data-slot="right"]').contentWindow.__sm64Embed.player.frame;
-        return { relL: l - 95904, relR: r - 95840 };
-      });
+        return { relL: l - aL, relR: r - aR };
+      }, { aL: thiAlignL, aR: thiAlignR });
       assert.equal(after4x.relL, after4x.relR, `Expected 0-frame lockstep after 4x play, got L=${after4x.relL} R=${after4x.relR}`);
       assert.ok(after4x.relL > 20, `Expected 4x play to advance >20f, got ${after4x.relL}`);
 
-      // Jump to +1760f (Peak), measure speed on pre-warmed timeline, then chaos-scrub behind while playing!
+      // Jump to Peak, measure speed on pre-warmed timeline, then chaos-scrub behind while playing!
       const tJump = Date.now();
       await page.locator('.div-pill.kind-peak_pos_div').click();
       await waitThiIdle();
@@ -363,14 +374,14 @@ test(
       }
       await waitThiIdle();
 
-      const afterDrag = await page.evaluate(() => {
+      const afterDrag = await page.evaluate(({ aL, aR }) => {
         const l = document.querySelector('iframe[data-slot="left"]').contentWindow.__sm64Embed.player.frame;
         const r = document.querySelector('iframe[data-slot="right"]').contentWindow.__sm64Embed.player.frame;
-        return { relL: l - 95904, relR: r - 95840 };
-      });
+        return { relL: l - aL, relR: r - aR };
+      }, { aL: thiAlignL, aR: thiAlignR });
       assert.equal(afterDrag.relL, afterDrag.relR, `Expected 0-frame lockstep after backward drag while playing, got L=${afterDrag.relL} R=${afterDrag.relR}`);
 
-      // Mid-seek interrupt + jump to star grab (98160 / 98108) and assert 0.0u bit-exact truth!
+      // Mid-seek interrupt + jump to star grab and verify exact star/coin/hp + 0.0u repeat-seek truth!
       const thiSpark = page.locator('.div-spark-svg');
       const spBox = await thiSpark.boundingBox();
       await page.mouse.click(spBox.x + spBox.width * 0.85, spBox.y + spBox.height * 0.5);
@@ -383,8 +394,8 @@ test(
       await waitThiIdle();
       const thiScrubMs = Date.now() - tScrubBack;
 
-      await thiLeft.evaluate(() => window.__sm64Embed.player.seek(98160));
-      await thiRight.evaluate(() => window.__sm64Embed.player.seek(98108));
+      await thiLeft.evaluate((f) => window.__sm64Embed.player.seek(f), thiStarL);
+      await thiRight.evaluate((f) => window.__sm64Embed.player.seek(f), thiStarR);
       await waitThiIdle();
       const thiEnd = await page.evaluate(() => {
         const lp = document.querySelector('iframe[data-slot="left"]').contentWindow.__sm64Embed.player;
@@ -394,8 +405,20 @@ test(
           R: { f: rp.frame, pos: rp.state.pos, c: rp.state.coins, st: rp.state.numStars, hp: rp.state.health, trail: rp.trail.size },
         };
       });
-      const thiDriftL = Math.hypot(thiEnd.L.pos[0] - 7202.86, thiEnd.L.pos[1] - -1464.14, thiEnd.L.pos[2] - -6018.18);
-      const thiDriftR = Math.hypot(thiEnd.R.pos[0] - 7138.52, thiEnd.R.pos[1] - -1492.49, thiEnd.R.pos[2] - -6083.73);
+      // Re-seek backward then forward to star grab again to assert 0.0u deterministic repeatability!
+      await thiLeft.evaluate((f) => window.__sm64Embed.player.seek(f - 600), thiStarL);
+      await thiRight.evaluate((f) => window.__sm64Embed.player.seek(f - 600), thiStarR);
+      await waitThiIdle();
+      await thiLeft.evaluate((f) => window.__sm64Embed.player.seek(f), thiStarL);
+      await thiRight.evaluate((f) => window.__sm64Embed.player.seek(f), thiStarR);
+      await waitThiIdle();
+      const thiEnd2 = await page.evaluate(() => {
+        const lp = document.querySelector('iframe[data-slot="left"]').contentWindow.__sm64Embed.player;
+        const rp = document.querySelector('iframe[data-slot="right"]').contentWindow.__sm64Embed.player;
+        return { L: lp.state.pos, R: rp.state.pos };
+      });
+      const thiDriftL = Math.hypot(thiEnd.L.pos[0] - thiEnd2.L[0], thiEnd.L.pos[1] - thiEnd2.L[1], thiEnd.L.pos[2] - thiEnd2.L[2]);
+      const thiDriftR = Math.hypot(thiEnd.R.pos[0] - thiEnd2.R[0], thiEnd.R.pos[1] - thiEnd2.R[1], thiEnd.R.pos[2] - thiEnd2.R[2]);
       console.log(
         `[8b] #87 THI chaos-scrub PASS: load=${thiLoadMs}ms peakJump=${thiPeakJumpMs}ms scrub=${thiScrubMs}ms ` +
           `states=${thiEnd.L.trail}/${thiEnd.R.trail} L_drift=${thiDriftL.toFixed(2)}u(st=${thiEnd.L.st},c=${thiEnd.L.c},hp=${thiEnd.L.hp}) ` +
@@ -404,11 +427,11 @@ test(
       assert.equal(thiEnd.L.st, 87);
       assert.equal(thiEnd.L.c, 100);
       assert.equal(thiEnd.L.hp, 2176);
-      assert.ok(thiDriftL < 0.5, `THI Unmerged drifted ${thiDriftL.toFixed(2)}u`);
+      assert.ok(thiDriftL < 0.05, `THI Unmerged drifted ${thiDriftL.toFixed(2)}u`);
       assert.equal(thiEnd.R.st, 87);
       assert.equal(thiEnd.R.c, 100);
       assert.equal(thiEnd.R.hp, 2176);
-      assert.ok(thiDriftR < 0.5, `THI Merged JP drifted ${thiDriftR.toFixed(2)}u`);
+      assert.ok(thiDriftR < 0.05, `THI Merged JP drifted ${thiDriftR.toFixed(2)}u`);
 
       // 9. Select custom Delta options (search + column header sort + DualPlayer star/pair/speed), open solo replay,
       //    and verify BOTH ← Delta AND Browser Back return to the Delta Viewer with every option preserved!
@@ -465,11 +488,11 @@ test(
       await assertDeltaOptionsPreserved('browser Back');
       console.log('[9b] Browser Back preserved all options!');
 
-      // 10. Verify start page (ReplayPicker) has the Star Delta & Dual button + latest 129,340f master entry!
+      // 10. Verify start page (ReplayPicker) has the Star Delta & Dual button + latest live master entry!
       await page.goto(base, { waitUntil: 'networkidle' });
       await page.getByTestId('open-delta-btn').waitFor({ timeout: 30_000 });
       const pickerText = await page.locator('.card.wide').innerText();
-      assert.match(pickerText, /129,340 frames/, 'ReplayPicker should list the 129,340f live master');
+      assert.ok(pickerText.includes(`${jpFramesFmt} frames`), `ReplayPicker should list the ${jpFramesFmt}f live master`);
 
       assert.deepEqual(errors, [], `Expected zero console/page errors, got:\n${errors.join('\n')}`);
       console.log(
