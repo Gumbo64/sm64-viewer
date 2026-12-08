@@ -5,14 +5,19 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   VENTURI_DEFAULT_ATLAS,
+  VENTURI_DEFAULT_STAGE,
   VENTURI_DEFAULT_STAR,
+  buildStageCatalog,
   buildVenturiQuery,
   colorForTime,
   getLensFirstEntry,
   getLensesForStar,
   getSegmentsForArea,
   getStarById,
+  getUnionLensesForArea,
+  getUnionRoutesForArea,
   hexForTime,
+  pickDefaultStageForAtlas,
   readVenturiUrlState,
   sampleStarAtFrame,
 } from './venturiData.js';
@@ -20,6 +25,8 @@ import {
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dataPath = path.join(here, '../../public/venturi/best120_trajectory.json');
 const venturiJson = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
+const star120Atlas = JSON.parse(fs.readFileSync(path.join(here, '../../public/oss2/atlases/star120_jp.json'), 'utf8'));
+const bobAtlas = JSON.parse(fs.readFileSync(path.join(here, '../../public/oss2/atlases/coin100_bob_koopa_jp.json'), 'utf8'));
 
 test('colorForTime produces valid perceptual gradient stops', () => {
   assert.equal(hexForTime(0), '#06b6d4');
@@ -126,4 +133,36 @@ test('URL state serialization preserves ?venturi=1 and ?oss2=1 aliases', () => {
   assert.equal(q1.star, 'THI:100c');
   assert.equal(q1.frame, '97466');
   assert.equal(q1.lens, '246');
+});
+
+test('buildStageCatalog couples Stages -> strictly filtered Stars and pickDefaultStageForAtlas avoids stale stages', () => {
+  const cat120 = buildStageCatalog(star120Atlas.atlas, venturiJson);
+  assert.ok(cat120.length >= 40, 'star120_jp should have >= 40 stages');
+
+  const def120 = pickDefaultStageForAtlas(cat120, 'star120_jp.json');
+  assert.equal(def120.id, VENTURI_DEFAULT_STAGE);
+  assert.equal(def120.defaultStarId, VENTURI_DEFAULT_STAR);
+  assert.ok(def120.stars.length >= 3 && def120.stars.length <= 10, `THI stage stars should be strictly filtered, got ${def120.stars.length}`);
+  assert.ok(def120.stars.every((s) => s.course === 'THI'), 'Course_THI_Huge must only list THI stars');
+
+  const bobStage = cat120.find((s) => s.id === 'Course_BoB');
+  assert.ok(bobStage, 'Course_BoB stage must exist');
+  assert.ok(bobStage.stars.length >= 4 && bobStage.stars.every((s) => s.course === 'BOB'), 'Course_BoB must only list BOB stars');
+  assert.equal(bobStage.defaultStarId, 'BOB:100c');
+
+  const catBob = buildStageCatalog(bobAtlas.atlas, venturiJson);
+  const defBob = pickDefaultStageForAtlas(catBob, 'coin100_bob_koopa_jp.json');
+  assert.equal(defBob.level, 9, 'Switching to coin100_bob_koopa_jp must auto-pick a L9 BoB stage');
+  assert.equal(defBob.defaultStarId, 'BOB:100c');
+});
+
+test('getUnionRoutesForArea & getUnionLensesForArea union all map routes with distinct colors and all area lenses', () => {
+  const routes = getUnionRoutesForArea(venturiJson, 13, 1);
+  assert.ok(routes.length >= 4, `Expected >= 4 THI L13A1 routes, got ${routes.length}`);
+  const distinctColors = new Set(routes.map((r) => r.color));
+  assert.equal(distinctColors.size, routes.length, 'Each route in L13A1 must get a distinct color');
+  assert.ok(routes.some((r) => r.starId === 'THI:100c'));
+
+  const lenses = getUnionLensesForArea(venturiJson, 13, 1);
+  assert.ok(lenses.length >= 8, `Expected >= 8 unioned L13A1 lenses, got ${lenses.length}`);
 });

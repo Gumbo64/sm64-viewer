@@ -5,6 +5,7 @@ const BASE = typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL
   : '/';
 
 export const VENTURI_DEFAULT_ATLAS = 'star120_jp.json';
+export const VENTURI_DEFAULT_STAGE = 'Course_THI_Huge';
 export const VENTURI_DEFAULT_STAR = 'THI:100c';
 export const VENTURI_SETTINGS_KEY = 'sm64-viewer:venturi-settings-v1';
 
@@ -42,6 +43,26 @@ const TIME_STOPS = [
 
 export const TIME_GRADIENT_CSS =
   'linear-gradient(90deg, #06b6d4 0%, #10b981 25%, #facc15 50%, #f97316 75%, #ec4899 100%)';
+
+/** High-contrast distinct route colors for "Union all routes & lenses" mode. */
+export const ROUTE_PALETTE = [
+  '#22d3ee', // cyan
+  '#fb7185', // coral / rose
+  '#4ade80', // emerald
+  '#facc15', // gold
+  '#c084fc', // violet
+  '#f97316', // orange
+  '#38bdf8', // sky
+  '#a3e635', // lime
+  '#f472b6', // pink
+  '#fbbf24', // amber
+];
+
+export function hexToRgb01(hex) {
+  const h = String(hex || '#22d3ee').replace('#', '');
+  const n = parseInt(h, 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
 
 export function colorForTime(t) {
   const clamped = Math.max(0, Math.min(1, Number.isFinite(t) ? t : 0));
@@ -263,11 +284,194 @@ export function getLensesForStar(data, starId, { includeGlobalModals = false } =
   return out;
 }
 
+/**
+ * Union ALL star/visit routes that pass through `(level, area)`, assigning each
+ * distinct star/visit its own high-contrast color while preserving clean disjoint segments.
+ */
+export function getUnionRoutesForArea(data, level, area) {
+  const stars = data?.stars || [];
+  if (!stars.length || level == null) return [];
+  const out = [];
+  for (const star of stars) {
+    const segs = getSegmentsForArea(star, level, area);
+    if (!segs.length) continue;
+    const color = ROUTE_PALETTE[out.length % ROUTE_PALETTE.length];
+    out.push({
+      starId: star.id,
+      title: star.title,
+      course: star.course,
+      color,
+      rgb: hexToRgb01(color),
+      segments: segs,
+    });
+  }
+  return out;
+}
+
+/**
+ * Union ALL Lenses hit anywhere in `(level, area)` across all stars/visits of the run,
+ * sorted chronologically by earliest entry frame in that `(level, area)`.
+ */
+export function getUnionLensesForArea(data, level, area, { includeGlobalModals = false } = {}) {
+  const hits = data?.lens_hits;
+  if (!hits || level == null) return [];
+  const skip = new Set(['Root', 'Busy', 'DialogOption', 'SaveMenuOption', 'ActSelectOption']);
+  const out = [];
+  for (const [idStr, h] of Object.entries(hits)) {
+    if (!includeGlobalModals && skip.has(h.kind)) continue;
+    let best = null;
+    let bestStar = null;
+    for (const [sid, s] of Object.entries(h.by_star || {})) {
+      if (s.l === level && (area == null || s.a === area)) {
+        if (!best || s.f < best.f) {
+          best = s;
+          bestStar = sid;
+        }
+      }
+    }
+    if (!best && h.l === level && (area == null || h.a === area)) {
+      best = { f: h.f, p: h.p, l: h.l, a: h.a, n: h.n };
+      bestStar = h.star || null;
+    }
+    if (best) {
+      out.push({
+        id: Number(idStr),
+        name: h.name,
+        kind: h.kind,
+        frame: best.f,
+        pos: best.p,
+        level: best.l,
+        area: best.a,
+        starId: bestStar,
+        framesActive: best.n,
+      });
+    }
+  }
+  out.sort((a, b) => a.frame - b.frame || a.id - b.id);
+  return out;
+}
+
 /** Find the star/visit covering a given frame (or nearest star). */
 export function findStarForFrame(data, frame) {
   const list = data?.stars || [];
   for (const s of list) {
     if (frame >= s.start_frame && frame <= s.end_frame) return s;
+  }
+  return null;
+}
+
+const HUB_LEVEL_SET = new Set([6, 16, 26]);
+
+/**
+ * Build an ordered catalog of Stages from an Atlas tree, each tightly coupled to
+ * ONLY the stars/visits from `venturiData` that actually touch that Stage (with
+ * exact entry frame per star).
+ */
+export function buildStageCatalog(atlasRoot, venturiData) {
+  if (!atlasRoot) return [];
+  const rawStages = [];
+  function walk(n) {
+    if (!n) return;
+    if (n.kind === 'Stage' && n.params?.level != null) {
+      rawStages.push(n);
+    }
+    for (const ch of n.children || []) walk(ch);
+  }
+  walk(atlasRoot);
+
+  const allStars = venturiData?.stars || [];
+  const hitsById = venturiData?.lens_hits || {};
+  const isStar120 = venturiData?.atlas && atlasRoot?.name === 'Star120JPAtlas';
+
+  return rawStages.map((stNode) => {
+    const level = Number(stNode.params.level);
+    const area = stNode.params.area != null ? Number(stNode.params.area) : null;
+    const nodeHit = isStar120 ? hitsById[String(stNode.id)] : null;
+
+    const matchingStars = [];
+    const entryFrameByStar = {};
+
+    for (const star of allStars) {
+      // Exact Frame-0 Stage hit when viewing star120_jp
+      const exactHit = nodeHit?.by_star?.[star.id];
+      if (exactHit) {
+        matchingStars.push(star);
+        entryFrameByStar[star.id] = exactHit.f;
+        continue;
+      }
+      // Geometry/segment match for any Atlas (works across all 30+ Atlases!)
+      const seg = (star.segments || []).find(
+        (sg) => sg.l === level && (area == null || sg.a === area),
+      );
+      if (seg) {
+        matchingStars.push(star);
+        entryFrameByStar[star.id] = seg.sf;
+      }
+    }
+
+    // Pick a clean default star for this Stage: THI:100c for Course_THI_Huge, else 100c star, else first star
+    let defaultStar = null;
+    if (stNode.name === VENTURI_DEFAULT_STAGE) {
+      defaultStar = matchingStars.find((s) => s.id === VENTURI_DEFAULT_STAR) || null;
+    }
+    if (!defaultStar) {
+      defaultStar = matchingStars.find((s) => s.is_100c) || matchingStars[0] || null;
+    }
+
+    return {
+      id: stNode.name,
+      nodeId: stNode.id,
+      name: stNode.name,
+      level,
+      area: area ?? 1,
+      explicitArea: area,
+      stars: matchingStars,
+      entryFrameByStar,
+      defaultStarId: defaultStar?.id || null,
+      firstEntryFrame: defaultStar ? (entryFrameByStar[defaultStar.id] ?? defaultStar.start_frame) : null,
+      isHub: HUB_LEVEL_SET.has(level),
+    };
+  });
+}
+
+/** Pick the best initial Stage for an Atlas so switching Atlases never strands the user on a stale Stage. */
+export function pickDefaultStageForAtlas(stageCatalog, atlasFilename = VENTURI_DEFAULT_ATLAS) {
+  if (!stageCatalog?.length) return null;
+  if (atlasFilename === VENTURI_DEFAULT_ATLAS || String(atlasFilename).includes('thi')) {
+    const thi = stageCatalog.find((s) => s.id === VENTURI_DEFAULT_STAGE || (s.level === 13 && s.area === 1));
+    if (thi) return thi;
+  }
+  // Prefer a non-hub course stage with matching stars
+  const courseWithStars = stageCatalog.find((s) => !s.isHub && s.stars.length > 0);
+  if (courseWithStars) return courseWithStars;
+  // Next prefer any non-hub stage
+  const anyCourse = stageCatalog.find((s) => !s.isHub);
+  if (anyCourse) return anyCourse;
+  // Finally any stage with stars or first stage
+  return stageCatalog.find((s) => s.stars.length > 0) || stageCatalog[0];
+}
+
+/** Find the Stage in `stageCatalog` matching an explicit stageId, or a (level, area), or a starId. */
+export function resolveStage(stageCatalog, { stageId, starId, level, area } = {}) {
+  if (!stageCatalog?.length) return null;
+  if (stageId) {
+    const exact = stageCatalog.find((s) => s.id === stageId);
+    if (exact) return exact;
+  }
+  if (starId) {
+    const byStarArea =
+      level != null
+        ? stageCatalog.find((s) => s.level === level && (area == null || s.area === area) && s.stars.some((st) => st.id === starId))
+        : null;
+    if (byStarArea) return byStarArea;
+    const byStar = stageCatalog.find((s) => s.stars.some((st) => st.id === starId));
+    if (byStar) return byStar;
+  }
+  if (level != null) {
+    const byArea = stageCatalog.find((s) => s.level === level && (area == null || s.area === area));
+    if (byArea) return byArea;
+    const byLvl = stageCatalog.find((s) => s.level === level);
+    if (byLvl) return byLvl;
   }
   return null;
 }
@@ -306,6 +510,7 @@ export function readVenturiUrlState(search) {
     run,
     atlas: q.get('atlas') || undefined,
     page: q.get('page') === 'explorer' ? 'explorer' : 'live3d',
+    stage: q.get('stage') || undefined,
     star: q.get('star') || undefined,
     level: q.get('level') != null && q.get('level') !== '' ? Number(q.get('level')) : undefined,
     area: q.get('area') != null && q.get('area') !== '' ? Number(q.get('area')) : undefined,
@@ -322,6 +527,7 @@ export function buildVenturiQuery(s, rootKey = 'venturi') {
     [key]: hasRun ? s.run : '1',
     atlas: !hasRun && s.atlas && s.atlas !== VENTURI_DEFAULT_ATLAS ? s.atlas : undefined,
     page: s.page === 'explorer' ? 'explorer' : undefined,
+    stage: !hasRun && s.stage ? s.stage : undefined,
     star: !hasRun && s.star ? s.star : undefined,
     level: s.level != null ? String(s.level) : undefined,
     area: s.area != null ? String(s.area) : undefined,

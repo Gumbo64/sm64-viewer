@@ -149,22 +149,45 @@ test(
         { timeout: 5_000 },
       );
 
-      // Navigate: jump to THIKoopaLooseCoin (f97466), then switch star to BOB:100c, then switch tab to Atlas Graph
+      // Navigate: jump to THIKoopaLooseCoin (f97466), then pick Stage Course_BoB (auto-filters stars & auto-skips to BOB:100c!),
+      // then pick another star in Course_BoB, then switch tab to Atlas Graph
       await page.getByTestId('lens-jump-THIKoopaLooseCoin').click();
-      await page.waitForFunction(() => window.__venturiState?.activeFrame === 97466, { timeout: 10_000 });
+      await page.waitForFunction(() => window.__venturiState?.activeFrame === 97466, undefined, { timeout: 10_000 });
 
-      await page.getByTestId('venturi-star-select').selectOption('BOB:100c');
+      // Verify THI stage star list is strictly filtered to THI stars only
+      const thiStarOpts = await page.locator('[data-testid="venturi-star-select"] option').evaluateAll((opts) => opts.map((o) => o.value));
+      assert.ok(thiStarOpts.length > 0 && thiStarOpts.every((id) => id.startsWith('THI:')), `Expected only THI stars under Course_THI_Huge, got ${thiStarOpts}`);
+
+      // Pick Stage Course_BoB -> must strictly filter star list to BOB & auto-skip to L9 A1 BOB:100c!
+      await page.getByTestId('venturi-stage-select').selectOption('Course_BoB');
       await page.waitForFunction(
-        () => window.__venturiState?.starId === 'BOB:100c' && window.__venturiMapDebug?.level === 9 && window.__venturiMapDebug?.segmentCount >= 1,
+        () =>
+          window.__venturiState?.stageId === 'Course_BoB' &&
+          window.__venturiState?.starId === 'BOB:100c' &&
+          window.__venturiMapDebug?.level === 9 &&
+          window.__venturiMapDebug?.segmentCount >= 1,
+        undefined,
         { timeout: 10_000 },
       );
+      const bobStarOpts = await page.locator('[data-testid="venturi-star-select"] option').evaluateAll((opts) => opts.map((o) => o.value));
+      assert.ok(bobStarOpts.length >= 4 && bobStarOpts.every((id) => id.startsWith('BOB:')), `Expected only BOB stars under Course_BoB, got ${bobStarOpts}`);
+
+      // Pick another star inside Course_BoB (e.g. BOB:0x01) -> updates route & frame cleanly
+      const altBobStar = bobStarOpts.find((id) => id !== 'BOB:100c');
+      assert.ok(altBobStar, 'Course_BoB must have another star alongside BOB:100c');
+      await page.getByTestId('venturi-star-select').selectOption(altBobStar);
+      await page.waitForFunction((want) => window.__venturiState?.starId === want, altBobStar, { timeout: 10_000 });
+
+      // Go back to BOB:100c, then test Atlas Graph tab + goBack/goForward!
+      await page.goBack();
+      await page.waitForFunction(() => window.__venturiState?.starId === 'BOB:100c', undefined, { timeout: 10_000 });
 
       await page.getByRole('tab', { name: /Atlas Graph/i }).click();
-      await page.waitForFunction(() => window.__venturiState?.page === 'explorer', { timeout: 10_000 });
+      await page.waitForFunction(() => window.__venturiState?.page === 'explorer', undefined, { timeout: 10_000 });
 
       // Press browser Back -> must return to 3D view on BOB:100c with settings INTACT!
       await page.goBack();
-      await page.waitForFunction(() => window.__venturiState?.page === 'live3d' && window.__venturiState?.starId === 'BOB:100c', {
+      await page.waitForFunction(() => window.__venturiState?.page === 'live3d' && window.__venturiState?.starId === 'BOB:100c', undefined, {
         timeout: 10_000,
       });
       let sBack1 = await page.evaluate(() => window.__venturiState);
@@ -175,6 +198,7 @@ test(
       await page.goBack();
       await page.waitForFunction(
         () => window.__venturiState?.starId === 'THI:100c' && window.__venturiState?.activeFrame === 97466,
+        undefined,
         { timeout: 10_000 },
       );
       let sBack2 = await page.evaluate(() => window.__venturiState);
@@ -183,15 +207,59 @@ test(
 
       // Press browser Forward -> must return to BOB:100c with settings INTACT!
       await page.goForward();
-      await page.waitForFunction(() => window.__venturiState?.starId === 'BOB:100c', { timeout: 10_000 });
+      await page.waitForFunction(() => window.__venturiState?.starId === 'BOB:100c', undefined, { timeout: 10_000 });
       const sFwd = await page.evaluate(() => window.__venturiState);
       assert.equal(sFwd.settings.timeColorRoute, false, 'goForward must keep timeColorRoute=false');
       assert.equal(sFwd.settings.showLabels, false, 'goForward must keep showLabels=false');
 
+      // Flick Top-Bar Atlas selector to coin100_wf.json -> must auto-jump to WF (L24, WF:100c), never stranded on BoB!
+      assert.equal(await page.locator('.oss2-topbar [data-testid="venturi-atlas-select"]').isVisible(), true, 'Top-bar Atlas selector must be visible');
+      await page.locator('.oss2-topbar [data-testid="venturi-atlas-select"]').selectOption('coin100_wf.json');
+      await page.waitForFunction(
+        () => window.__venturiState?.atlas === 'coin100_wf.json' && window.__venturiState?.level === 24 && window.__venturiState?.starId === 'WF:100c',
+        undefined,
+        { timeout: 15_000 },
+      );
+      // Go back from coin100_wf.json -> restores star120_jp.json + Course_BoB + BOB:100c with settings intact!
+      await page.goBack();
+      await page.waitForFunction(
+        () => window.__venturiState?.atlas === 'star120_jp.json' && window.__venturiState?.stageId === 'Course_BoB' && window.__venturiState?.starId === 'BOB:100c',
+        undefined,
+        { timeout: 15_000 },
+      );
+      assert.equal(await page.evaluate(() => window.__venturiState.settings.timeColorRoute), false, 'goBack across Atlas must keep settings intact');
+
+      // Test "Union all routes & lenses" tickbox -> renders all BoB routes in distinct colors + unioned Lenses, and survives page.goBack()!
+      await page.getByTestId('toggle-union-all').click();
+      await page.waitForFunction(
+        () =>
+          window.__venturiMapDebug?.unionAll === true &&
+          window.__venturiMapDebug?.unionRouteCount >= 4 &&
+          new Set(window.__venturiMapDebug?.unionColors || []).size >= 4 &&
+          window.__venturiMapDebug?.unionLensCount >= 4,
+        undefined,
+        { timeout: 10_000 },
+      );
+      await page.getByTestId('venturi-union-legend').waitFor({ timeout: 5_000 });
+      // Navigate back to THI:100c while Union All is ON -> Union All tickbox MUST stay ON across goBack()!
+      await page.goBack();
+      await page.waitForFunction(
+        () =>
+          window.__venturiState?.starId === 'THI:100c' &&
+          window.__venturiState?.settings?.unionAll === true &&
+          window.__venturiMapDebug?.unionAll === true &&
+          window.__venturiMapDebug?.unionRouteCount >= 4,
+        undefined,
+        { timeout: 10_000 },
+      );
+      // Turn Union All back OFF cleanly before remaining tests
+      await page.getByTestId('toggle-union-all').click();
+      await page.waitForFunction(() => window.__venturiMapDebug?.unionAll === false, undefined, { timeout: 5_000 });
+      console.log('[3] Stage->Filtered Stars, Top-Bar Atlas Flick, Union All multi-colored routes, and Back/Forward settings preservation verified!');
+
       // Restore settings back to default ON before alias & live WASM tests
       await page.getByTestId('toggle-time-color').click();
       await page.getByTestId('toggle-labels').click();
-      console.log('[3] Browser Back / Forward settings preservation verified!');
 
       // 4. Verify ?oss2=1 alias works identically!
       console.log('[4] Verifying ?oss2=1 alias');
@@ -353,13 +421,21 @@ test(
       assert.ok(Math.abs(p1.bufW - Math.round(p1.cssW * p1.dpr)) <= 2, `Portrait canvas bufW=${p1.bufW} != cssW*dpr=${Math.round(p1.cssW * p1.dpr)}`);
       assert.ok(Math.abs(p1.bufH - Math.round(p1.cssH * p1.dpr)) <= 2, `Portrait canvas bufH=${p1.bufH} != cssH*dpr=${Math.round(p1.cssH * p1.dpr)}`);
       assert.ok(p1.hudBottom <= p1.tlTop, `Portrait HUD/warning (${p1.hudBottom}) overlaps timeline (${p1.tlTop})`);
+      assert.equal(await page.locator('.oss2-topbar [data-testid="venturi-atlas-select"]').isVisible(), true, 'Top-bar Atlas selector must be visible on mobile portrait');
       assert.equal(await page.getByTestId('venturi-rom-warning').isVisible(), true, 'No-ROM warning must be visible on mobile portrait');
       assert.equal(await page.getByTestId('venturi-add-rom-btn').isVisible(), true, '+ Add ROM button must be visible on mobile portrait');
-      console.log(`[M1] Portrait verified: canvas=${p1.cssW}x${p1.cssH} (buf ${p1.bufW}x${p1.bufH}), scrubber=${p1.scrubberH}px, No-ROM warning clean`);
+      console.log(`[M1] Portrait verified: canvas=${p1.cssW}x${p1.cssH} (buf ${p1.bufW}x${p1.bufH}), scrubber=${p1.scrubberH}px, top-bar Atlas + No-ROM warning clean`);
 
       // Tap a Lens in the mobile drawer -> must jump activeFrame cleanly
       await page.getByTestId('lens-jump-THIKoopaLooseCoin').tap();
       await page.waitForFunction(() => window.__venturiState?.activeFrame === 97466, undefined, { timeout: 10_000 });
+
+      // Tap Stages tab & verify Union All tickbox works on mobile with zero overflow
+      await page.getByTestId('mobile-tab-stars').tap();
+      await page.getByTestId('toggle-union-all').tap();
+      await page.waitForFunction(() => window.__venturiMapDebug?.unionAll === true && window.__venturiMapDebug?.unionRouteCount >= 4, undefined, { timeout: 10_000 });
+      await page.getByTestId('toggle-union-all').tap();
+      await page.getByTestId('mobile-tab-lenses').tap();
 
       // Collapse & expand the mobile drawer -> canvas grows cleanly & backing buffer matches!
       await page.getByTestId('mobile-drawer-toggle').tap();
@@ -385,6 +461,7 @@ test(
       assert.ok(Math.abs(l1.bufW - Math.round(l1.cssW * l1.dpr)) <= 2, `Rotated bufW=${l1.bufW} != cssW*dpr=${Math.round(l1.cssW * l1.dpr)}`);
       assert.ok(Math.abs(l1.bufH - Math.round(l1.cssH * l1.dpr)) <= 2, `Rotated bufH=${l1.bufH} != cssH*dpr=${Math.round(l1.cssH * l1.dpr)}`);
       assert.ok(l1.hudBottom <= l1.tlTop, `Landscape HUD/warning (${l1.hudBottom}) overlaps timeline (${l1.tlTop})`);
+      assert.equal(await page.locator('.oss2-topbar [data-testid="venturi-atlas-select"]').isVisible(), true, 'Top-bar Atlas selector must be visible on mobile landscape');
       assert.equal(await page.getByTestId('venturi-rom-warning').isVisible(), true, 'No-ROM warning must be visible on mobile landscape');
       // Verify dismiss button cleanly hides the warning banner
       await page.getByTestId('venturi-rom-dismiss').tap();

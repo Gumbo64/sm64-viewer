@@ -241,6 +241,7 @@ export default function Oss2Map3D({
   stageNameById,
   selectedStar = null,
   starRouteSegments = [],
+  unionRoutes = [],
   starLensMarkers = [],
   activeSample = null,
   onJumpLens = null,
@@ -1115,7 +1116,7 @@ export default function Oss2Map3D({
     st.lineageGroup.add(sMesh, eMesh);
   }, [lineage, toggles.showLineage]);
 
-  // 6b. Rebuild Venturi Disjoint Time-Colored Best-Run Star Route & Lens First-Entry Beacons
+  // 6b. Rebuild Venturi Disjoint Time-Colored Best-Run Star Route (or Union-All Multi-Colored Routes) & Lens Beacons
   useEffect(() => {
     const st = threeRef.current;
     if (!st) return;
@@ -1125,15 +1126,80 @@ export default function Oss2Map3D({
 
     const showRoute = toggles.showRoute !== false;
     const useTimeColor = toggles.timeColorRoute !== false;
+    const unionAll = Boolean(toggles.unionAll);
     const showLensMarkers = toggles.showLensMarkers !== false;
     let totalVertices = 0;
     let maxStep = 0;
+    let renderedSegCount = 0;
+    const renderedUnionColors = [];
 
-    if (showRoute && starRouteSegments && starRouteSegments.length > 0) {
-      const el = hostRef.current;
-      const rw = el?.clientWidth || 1000;
-      const rh = el?.clientHeight || 700;
+    const el = hostRef.current;
+    const rw = el?.clientWidth || 1000;
+    const rh = el?.clientHeight || 700;
 
+    if (showRoute && unionAll && unionRoutes && unionRoutes.length > 0) {
+      // Union mode: render EVERY star/visit route in this (level, area) with its own distinct palette color!
+      for (const rt of unionRoutes) {
+        const isActiveStar = rt.starId === selectedStar?.id;
+        const [cr, cg, cb] = rt.rgb || [0.13, 0.83, 0.93];
+        let routeHasLine = false;
+        for (const seg of rt.segments || []) {
+          const pts = seg.points || [];
+          if (pts.length < 2) continue;
+          const coords = [];
+          const cols = [];
+          for (let i = 0; i < pts.length; i++) {
+            const p = pts[i];
+            coords.push(p.x, p.y + (isActiveStar ? 50 : 42), p.z);
+            cols.push(cr, cg, cb);
+            if (i > 0) {
+              const prev = pts[i - 1];
+              const dx = p.x - prev.x;
+              const dy = p.y - prev.y;
+              const dz = p.z - prev.z;
+              const df = Math.max(1, (p.frame ?? i) - (prev.frame ?? (i - 1)));
+              const dPerFrame = Math.sqrt(dx * dx + dy * dy + dz * dz) / df;
+              if (dPerFrame > maxStep) maxStep = dPerFrame;
+            }
+          }
+          totalVertices += pts.length;
+          renderedSegCount += 1;
+          routeHasLine = true;
+
+          const lg = new LineGeometry();
+          lg.setPositions(coords);
+          lg.setColors(cols);
+          const lm = new LineMaterial({
+            vertexColors: true,
+            linewidth: isActiveStar ? 5.5 : 3.6,
+            resolution: new THREE.Vector2(rw, rh),
+            transparent: true,
+            opacity: isActiveStar ? 0.98 : 0.84,
+          });
+          st.routeLineMats.push(lm);
+          const line = new Line2(lg, lm);
+          line.renderOrder = isActiveStar ? 22 : 19;
+          st.routeGroup.add(line);
+
+          const first = pts[0];
+          const last = pts[pts.length - 1];
+          const sMesh = new THREE.Mesh(
+            new THREE.SphereGeometry(isActiveStar ? 62 : 46, 12, 8),
+            new THREE.MeshBasicMaterial({ color: rt.color, depthTest: false }),
+          );
+          sMesh.position.set(first.x, first.y + 46, first.z);
+          sMesh.renderOrder = 21;
+          const eMesh = new THREE.Mesh(
+            new THREE.SphereGeometry(isActiveStar ? 74 : 54, 12, 8),
+            new THREE.MeshBasicMaterial({ color: rt.color, depthTest: false }),
+          );
+          eMesh.position.set(last.x, last.y + 46, last.z);
+          eMesh.renderOrder = 21;
+          st.routeGroup.add(sMesh, eMesh);
+        }
+        if (routeHasLine) renderedUnionColors.push(rt.color);
+      }
+    } else if (showRoute && starRouteSegments && starRouteSegments.length > 0) {
       for (const seg of starRouteSegments) {
         const pts = seg.points || [];
         if (pts.length < 2) continue;
@@ -1160,6 +1226,7 @@ export default function Oss2Map3D({
           }
         }
         totalVertices += pts.length;
+        renderedSegCount += 1;
 
         const lg = new LineGeometry();
         lg.setPositions(coords);
@@ -1194,40 +1261,40 @@ export default function Oss2Map3D({
         eMesh.renderOrder = 21;
         st.routeGroup.add(sMesh, eMesh);
       }
+    }
 
-      // Lens First-Entry Beacons along the route for the active (level, area)
-      if (showLensMarkers && starLensMarkers && starLensMarkers.length > 0) {
-        const starSpan = selectedStar ? Math.max(1, selectedStar.end_frame - selectedStar.start_frame) : 1;
-        for (const mk of starLensMarkers) {
-          if (mk.level !== level || mk.area !== area || !Array.isArray(mk.pos)) continue;
-          const isSel = mk.id === selectedFacetId;
-          const t = selectedStar ? Math.max(0, Math.min(1, (mk.frame - selectedStar.start_frame) / starSpan)) : 0.5;
-          const col = isSel ? '#ffffff' : kindColor(mk.kind) || hexForTime(t);
-          const beacon = new THREE.Mesh(
-            new THREE.OctahedronGeometry(isSel ? 125 : 88, 0),
-            new THREE.MeshBasicMaterial({ color: col, depthTest: false }),
-          );
-          beacon.position.set(mk.pos[0], mk.pos[1] + 95, mk.pos[2]);
-          beacon.renderOrder = 23;
-          beacon.userData = { venturiLensMarker: mk };
-          st.routeGroup.add(beacon);
-          st.pickableLensMarkers.push({ mesh: beacon, marker: mk });
+    // Lens First-Entry Beacons along the route(s) for the active (level, area)
+    if (showRoute && showLensMarkers && starLensMarkers && starLensMarkers.length > 0) {
+      const starSpan = selectedStar ? Math.max(1, selectedStar.end_frame - selectedStar.start_frame) : 1;
+      for (const mk of starLensMarkers) {
+        if (mk.level !== level || mk.area !== area || !Array.isArray(mk.pos)) continue;
+        const isSel = mk.id === selectedFacetId;
+        const t = selectedStar ? Math.max(0, Math.min(1, (mk.frame - selectedStar.start_frame) / starSpan)) : 0.5;
+        const col = isSel ? '#ffffff' : kindColor(mk.kind) || hexForTime(t);
+        const beacon = new THREE.Mesh(
+          new THREE.OctahedronGeometry(isSel ? 125 : 88, 0),
+          new THREE.MeshBasicMaterial({ color: col, depthTest: false }),
+        );
+        beacon.position.set(mk.pos[0], mk.pos[1] + 95, mk.pos[2]);
+        beacon.renderOrder = 23;
+        beacon.userData = { venturiLensMarker: mk };
+        st.routeGroup.add(beacon);
+        st.pickableLensMarkers.push({ mesh: beacon, marker: mk });
 
-          if (toggles.showLabels && (isSel || starLensMarkers.length <= 18)) {
-            const spr = makeLabelSprite(mk.name, col, `f${mk.frame}`);
-            spr.position.set(mk.pos[0], mk.pos[1] + 240, mk.pos[2]);
-            spr.renderOrder = 24;
-            st.routeGroup.add(spr);
-          }
+        if (toggles.showLabels && (isSel || starLensMarkers.length <= 22)) {
+          const spr = makeLabelSprite(mk.name, col, `f${mk.frame}`);
+          spr.position.set(mk.pos[0], mk.pos[1] + 240, mk.pos[2]);
+          spr.renderOrder = 24;
+          st.routeGroup.add(spr);
         }
       }
+    }
 
-      // If no ROM level collision mesh is present, auto-fit camera onto the route!
-      const key = `${level}:${area || 1}`;
-      if (!st.geomMesh && st.focusedForLevel !== key && st.routeGroup.children.length > 0) {
-        const box = new THREE.Box3().setFromObject(st.routeGroup);
-        if (!box.isEmpty()) st.fitCamera(box);
-      }
+    // If no ROM level collision mesh is present, auto-fit camera onto the route(s)!
+    const key = `${level}:${area || 1}`;
+    if (!st.geomMesh && st.focusedForLevel !== key && st.routeGroup.children.length > 0) {
+      const box = new THREE.Box3().setFromObject(st.routeGroup);
+      if (!box.isEmpty()) st.fitCamera(box);
     }
 
     if (typeof window !== 'undefined') {
@@ -1236,15 +1303,20 @@ export default function Oss2Map3D({
         level,
         area,
         starId: selectedStar?.id || null,
-        segmentCount: showRoute ? (starRouteSegments?.length || 0) : 0,
+        segmentCount: showRoute ? renderedSegCount : 0,
         totalVertices,
         maxSegmentStep: Math.round(maxStep),
         timeColorRoute: useTimeColor,
         showRoute,
+        unionAll,
+        unionRouteCount: unionAll ? renderedUnionColors.length : 0,
+        unionColors: unionAll ? renderedUnionColors : [],
+        unionLensCount: st.pickableLensMarkers.length,
       };
     }
   }, [
     starRouteSegments,
+    unionRoutes,
     starLensMarkers,
     selectedStar,
     selectedFacetId,
@@ -1252,6 +1324,7 @@ export default function Oss2Map3D({
     area,
     toggles.showRoute,
     toggles.timeColorRoute,
+    toggles.unionAll,
     toggles.showLensMarkers,
     toggles.showLabels,
   ]);
