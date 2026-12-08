@@ -44,7 +44,7 @@ import FacetReplayButtons from './ReplayButtons';
 import VenturiLiveDock from './VenturiLiveDock';
 import DropZone from '../components/DropZone';
 import { ROM_SHA1, VERSION_NAME, addRom, storedVersions } from '../lib/roms';
-import { defaultGeomMode, nextGeomMode, saveGeomMode } from '../oss/geomPrefs';
+import { nextGeomMode, saveGeomMode } from '../oss/geomPrefs';
 import './oss2.css';
 
 const BASE = import.meta.env.BASE_URL.replace(/\/?$/, '/');
@@ -67,7 +67,8 @@ const DEFAULT_TOGGLES = {
   showBusy: true,
   redCoinsOnly: false,
   colorBy: 'frames',
-  levelOpacity: 1,
+  levelOpacity: GEOM_OPACITY.ghost,
+  xrayWalls: true,
   levelWireframe: false,
 };
 
@@ -164,14 +165,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
   const [previewPlaying, setPreviewPlaying] = useState(false);
 
   // Persisted user settings (NEVER reset on browser Back / Forward popstate!)
-  const [toggles, setToggles] = useState(() => {
-    const initZone = ((state?.level != null ? Number(state.level) : 13) << 8) | (state?.area ? Number(state.area) : 1);
-    const saved = loadVenturiSettings({
-      ...DEFAULT_TOGGLES,
-      levelOpacity: GEOM_OPACITY[defaultGeomMode(initZone)],
-    });
-    return saved;
-  });
+  const [toggles, setToggles] = useState(() => loadVenturiSettings(DEFAULT_TOGGLES));
   const [livePrefs, setLivePrefs] = useState(() => {
     const saved = loadVenturiSettings(DEFAULT_LIVE_PREFS);
     return {
@@ -192,7 +186,11 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
       : { level: 13, area: 1 },
   );
   const activeZone = ((levelArea?.level ?? 13) << 8) | (levelArea?.area ?? 1);
-  const [geomMode, setGeomMode] = useState(() => defaultGeomMode(activeZone));
+  // Default to middle "see-through" (ghost) transparent geometry across Venturi unless user explicitly saved a mode
+  const [geomMode, setGeomMode] = useState(() => {
+    const op = toggles.levelOpacity;
+    return op <= 0.01 ? 'off' : op >= 0.99 ? 'solid' : 'ghost';
+  });
 
   const initLens = state?.lens ?? state?.facet;
   const [selectedFacetId, setSelectedFacetId] = useState(
@@ -245,12 +243,11 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
     saveVenturiSettings({ ...toggles, ...livePrefs });
   }, [toggles, livePrefs]);
 
-  // Per-area geometry visibility defaults (shared with tree/cells/routes/ar views).
+  // Keep persisted Venturi geometry mode consistent across areas (defaulting to middle see-through mode!)
   useEffect(() => {
-    const mode = defaultGeomMode(activeZone);
-    setGeomMode(mode);
-    setToggles((prev) => ({ ...prev, levelOpacity: GEOM_OPACITY[mode] }));
-  }, [activeZone]);
+    const op = toggles.levelOpacity;
+    setGeomMode(op <= 0.01 ? 'off' : op >= 0.99 ? 'solid' : 'ghost');
+  }, [toggles.levelOpacity]);
 
   // Load Venturi 120-star trajectory + Lens first-entry dataset once
   useEffect(() => {
@@ -2029,6 +2026,15 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                             <input type="checkbox" checked={toggles.showWireframes} onChange={(e) => setToggle('showWireframes', e.target.checked)} />
                             Wireframes
                           </label>
+                          <label className="oss2-check">
+                            <input
+                              type="checkbox"
+                              checked={toggles.xrayWalls !== false}
+                              onChange={(e) => setToggle('xrayWalls', e.target.checked)}
+                              data-testid="toggle-xray-walls"
+                            />
+                            X-Ray Walls
+                          </label>
                         </div>
                       </div>
                     </>
@@ -2343,14 +2349,25 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                 />
                 <span className="oss2-slider-val">{Math.round(toggles.levelOpacity * 100)}%</span>
               </div>
-              <label className="oss2-check">
-                <input
-                  type="checkbox"
-                  checked={toggles.levelWireframe}
-                  onChange={(e) => setToggle('levelWireframe', e.target.checked)}
-                />
-                SM64 Level Wireframe
-              </label>
+              <div className="oss2-toggle-grid">
+                <label className="oss2-check">
+                  <input
+                    type="checkbox"
+                    checked={toggles.xrayWalls !== false}
+                    onChange={(e) => setToggle('xrayWalls', e.target.checked)}
+                    data-testid="toggle-xray-walls"
+                  />
+                  X-Ray Walls (TTC)
+                </label>
+                <label className="oss2-check">
+                  <input
+                    type="checkbox"
+                    checked={toggles.levelWireframe}
+                    onChange={(e) => setToggle('levelWireframe', e.target.checked)}
+                  />
+                  Level Wireframe
+                </label>
+              </div>
             </div>
 
             {/* Global Info Panel: Root Atlas Settings */}

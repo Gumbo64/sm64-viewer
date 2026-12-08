@@ -79,6 +79,8 @@ test(
       const headerText = await page.locator('.oss2-topbar').innerText();
       assert.match(headerText, /Venturi/i, 'Topbar must display Venturi branding');
       assert.match(headerText, /Lenses/i, 'Topbar must use Lenses terminology');
+      const geomBtnText = await page.locator('.oss2-hud-tools button', { hasText: /Geometry:/i }).innerText();
+      assert.match(geomBtnText, /see-through/i, `Geometry mode must default to middle see-through (transparent), got: ${geomBtnText}`);
 
       // Verify No-ROM warning banner + "+ Add ROM" button appears when 0 ROMs are stored (and never overlaps HUD/scrubber)
       await page.getByTestId('venturi-rom-warning').waitFor({ timeout: 10_000 });
@@ -298,6 +300,37 @@ test(
         await page.waitForFunction(() => window.__venturiMapDebug?.geomStatus === 'ready', undefined, { timeout: 20_000 });
         assert.equal(await page.evaluate(() => window.__venturiState?.starId), 'THI:100c', 'Adding ROM must preserve active star');
         console.log('[5a] US ROM loaded via "+ Add ROM": warning dismissed & 3D level geometry ready!');
+
+        // 5a-2. Verify TTC (Course_TTC, L14 A1) X-Ray backface-culled walls + unrestricted negative-Y camera navigation!
+        console.log('[5a-2] Verifying TTC X-Ray walls + unrestricted negative-Y camera (y < -5000)');
+        await page.getByTestId('venturi-stage-select').selectOption('Course_TTC');
+        await page.waitForFunction(
+          () => window.__venturiState?.stageId === 'Course_TTC' && window.__venturiMapDebug?.level === 14 && window.__venturiMapDebug?.geomStatus === 'ready',
+          undefined,
+          { timeout: 15_000 },
+        );
+        const ttcMat = await page.evaluate(() => ({ m: window.__venturiMapDebug, c: window.__venturiCamera }));
+        assert.equal(ttcMat.m.wallSide, 0, 'TTC walls must use THREE.FrontSide (0) backface culling');
+        assert.ok(ttcMat.m.wallOpacity <= 0.25, `TTC walls must be <= 0.25 translucent, got ${ttcMat.m.wallOpacity}`);
+        assert.ok(ttcMat.m.floorOpacity >= 0.15, `TTC floors must stay readable, got ${ttcMat.m.floorOpacity}`);
+        assert.equal(ttcMat.c.screenSpacePanning, true, 'OrbitControls must keep screenSpacePanning=true for vertical towers');
+        assert.ok(ttcMat.c.maxPolarAngle >= 3.0, `maxPolarAngle must allow looking up from below, got ${ttcMat.c.maxPolarAngle}`);
+        assert.ok(ttcMat.c.minDistance <= 80, `minDistance must allow close zoom, got ${ttcMat.c.minDistance}`);
+        assert.ok(ttcMat.c.far >= 80000, `camera.far must be >= 80000, got ${ttcMat.c.far}`);
+
+        // Jump to deep negative-Y Lens TTCCloneHold (y = -4822) -> camera must follow cleanly below y = -3000!
+        await page.getByTestId('lens-jump-TTCCloneHold').click();
+        await page.waitForFunction(
+          () => window.__venturiCamera?.target?.[1] < -4500 && window.__venturiCamera?.pos?.[1] < -3000,
+          undefined,
+          { timeout: 10_000 },
+        );
+        // Move camera even deeper below y = -5200 -> zero floor clamp!
+        await page.evaluate(() => window.__venturiCamera.setPose([800, -5600, 1200], [800, -5200, 0]));
+        await page.waitForTimeout(100);
+        const deepCam = await page.evaluate(() => window.__venturiCamera);
+        assert.ok(deepCam.pos[1] < -5000 && deepCam.target[1] < -5000, `Expected unrestricted negative-Y camera, got pos=${deepCam.pos} target=${deepCam.target}`);
+        console.log(`[5a-2] TTC verified: wallSide=FrontSide wallOp=${ttcMat.m.wallOpacity} floorOp=${ttcMat.m.floorOpacity} deepCamY=${deepCam.pos[1]}!`);
       }
 
       // 5b. Live JP ROM Savestate Backward Seeking Test (if baserom.jp.z64 is present)

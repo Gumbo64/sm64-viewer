@@ -50,8 +50,10 @@ function surfaceColor(type, ny) {
 function buildLevelMesh(d) {
   const { v, t: tri } = d;
   if (!tri || !tri.length) return null;
-  const pos = [];
-  const col = [];
+  const floorPos = [];
+  const floorCol = [];
+  const wallPos = [];
+  const wallCol = [];
   const c = new THREE.Color();
   const a = new THREE.Vector3();
   const b = new THREE.Vector3();
@@ -70,35 +72,66 @@ function buildLevelMesh(d) {
     e.set(v[3 * i2], v[3 * i2 + 1], v[3 * i2 + 2]);
     n.subVectors(b, a).cross(w.subVectors(e, a)).normalize();
     c.set(surfaceColor(type, n.y));
+    const targetPos = n.y > 0.5 ? floorPos : wallPos;
+    const targetCol = n.y > 0.5 ? floorCol : wallCol;
     for (const p of [a, b, e]) {
-      pos.push(p.x, p.y, p.z);
-      col.push(c.r, c.g, c.b);
+      targetPos.push(p.x, p.y, p.z);
+      targetCol.push(c.r, c.g, c.b);
     }
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.computeVertexNormals();
-  const mat = new THREE.MeshLambertMaterial({
-    vertexColors: true,
-    side: THREE.DoubleSide,
-    transparent: false,
-    opacity: 1,
-    polygonOffset: true,
-    polygonOffsetFactor: 2,
-    polygonOffsetUnits: 2,
-  });
-  const mesh = new THREE.Mesh(g, mat);
-  mesh.renderOrder = -2;
   const group = new THREE.Group();
-  group.add(mesh);
+  let floorMesh = null;
+  let wallMesh = null;
+
+  if (floorPos.length > 0) {
+    const fg = new THREE.BufferGeometry();
+    fg.setAttribute('position', new THREE.Float32BufferAttribute(floorPos, 3));
+    fg.setAttribute('color', new THREE.Float32BufferAttribute(floorCol, 3));
+    fg.computeVertexNormals();
+    const fMat = new THREE.MeshLambertMaterial({
+      vertexColors: true,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: true,
+      polygonOffset: true,
+      polygonOffsetFactor: 2,
+      polygonOffsetUnits: 2,
+    });
+    floorMesh = new THREE.Mesh(fg, fMat);
+    floorMesh.renderOrder = -2;
+    group.add(floorMesh);
+  }
+
+  if (wallPos.length > 0) {
+    const wg = new THREE.BufferGeometry();
+    wg.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3));
+    wg.setAttribute('color', new THREE.Float32BufferAttribute(wallCol, 3));
+    wg.computeVertexNormals();
+    // FrontSide backface-culls outer walls on enclosed towers (TTC, HMC, BBH, Castle)
+    // and ultra-light translucency prevents stacked wall layers from occluding routes/Lenses!
+    const wMat = new THREE.MeshLambertMaterial({
+      vertexColors: true,
+      side: THREE.FrontSide,
+      transparent: true,
+      opacity: 0.2,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: 2,
+      polygonOffsetUnits: 2,
+    });
+    wallMesh = new THREE.Mesh(wg, wMat);
+    wallMesh.renderOrder = -3;
+    group.add(wallMesh);
+  }
+
   for (const [x1, z1, x2, z2, y] of d.water ?? []) {
     const water = new THREE.Mesh(
       new THREE.PlaneGeometry(Math.abs(x2 - x1), Math.abs(z2 - z1)),
       new THREE.MeshBasicMaterial({
         color: 0x3d8bd9,
         transparent: true,
-        opacity: 0.25,
+        opacity: 0.22,
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
@@ -108,7 +141,9 @@ function buildLevelMesh(d) {
     group.add(water);
   }
   group.renderOrder = -2;
-  group.userData.surfaceMesh = mesh;
+  group.userData.surfaceMesh = floorMesh || wallMesh;
+  group.userData.floorMesh = floorMesh;
+  group.userData.wallMesh = wallMesh;
   return group;
 }
 
@@ -310,19 +345,21 @@ export default function Oss2Map3D({
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
-    // Match the other SM64 3D views (tree, scattershot, routes, agent routes):
-    // left drag pans in the screen plane, middle drag pans across the ground,
-    // right drag orbits, wheel zooms; on touchscreens 1-finger orbits & 2-finger pinch/pans.
+    // Allow full 3D navigation across tall vertical courses like TTC (y = -5211..+7152),
+    // RR, BitS, HMC, THI: screen-space panning moves freely UP & DOWN (on both mouse & touch!),
+    // full vertical orbit allows looking up from underneath platforms, and generous zoom limits.
+    controls.screenSpacePanning = true;
+    controls.minPolarAngle = 0.02;
+    controls.maxPolarAngle = Math.PI * 0.98;
+    controls.minDistance = 40;
+    controls.maxDistance = 120000;
+    controls.zoomToCursor = true;
     controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
     controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
     renderer.domElement.style.touchAction = 'none';
-    const onDownCapture = (e) => {
-      controls.screenSpacePanning = e.button === 0;
-    };
     const noAutoscroll = (e) => {
       if (e.button === 1) e.preventDefault();
     };
-    renderer.domElement.addEventListener('pointerdown', onDownCapture, true);
     renderer.domElement.addEventListener('mousedown', noAutoscroll);
 
     scene.add(new THREE.AmbientLight(0xffffff, 0.72));
@@ -375,20 +412,20 @@ export default function Oss2Map3D({
         const sz = box.getSize(new THREE.Vector3());
         const r = Math.max(500, sz.x, sz.y, sz.z);
         controls.target.copy(c);
-        camera.position.set(c.x, c.y + r * 0.8, c.z + r * 0.9);
-        camera.near = r / 1000;
-        camera.far = r * 50;
+        camera.position.set(c.x, c.y + r * 0.65, c.z + r * 0.9);
+        camera.near = Math.max(5, Math.min(25, r / 1000));
+        camera.far = Math.max(150000, r * 50);
         camera.updateProjectionMatrix();
         controls.update();
         raycaster.params.Points.threshold = Math.max(30, r / 150);
       },
       focusPoint(center, radius = 900) {
         const c = new THREE.Vector3(center[0], center[1], center[2]);
-        const r = Math.max(600, Math.min(6000, radius * 2.2));
+        const r = Math.max(320, Math.min(4000, radius * 1.6));
         controls.target.copy(c);
-        camera.position.set(c.x, c.y + r * 0.8, c.z + r * 0.9);
-        camera.near = Math.max(1, r / 1000);
-        camera.far = Math.max(1e5, r * 50);
+        camera.position.set(c.x, c.y + r * 0.55, c.z + r * 0.85);
+        camera.near = Math.max(2, Math.min(20, r / 1000));
+        camera.far = Math.max(150000, r * 50);
         camera.updateProjectionMatrix();
         controls.update();
       },
@@ -589,6 +626,24 @@ export default function Oss2Map3D({
         for (const m of state.pulseMeshes) m.scale.setScalar(s);
       }
       controls.update();
+      if (typeof window !== 'undefined') {
+        window.__venturiCamera = {
+          pos: [Math.round(camera.position.x), Math.round(camera.position.y), Math.round(camera.position.z)],
+          target: [Math.round(controls.target.x), Math.round(controls.target.y), Math.round(controls.target.z)],
+          screenSpacePanning: controls.screenSpacePanning,
+          minPolarAngle: controls.minPolarAngle,
+          maxPolarAngle: controls.maxPolarAngle,
+          minDistance: controls.minDistance,
+          maxDistance: controls.maxDistance,
+          far: camera.far,
+          near: camera.near,
+          setPose(pos, tgt) {
+            camera.position.set(pos[0], pos[1], pos[2]);
+            controls.target.set(tgt[0], tgt[1], tgt[2]);
+            controls.update();
+          },
+        };
+      }
       renderer.render(scene, camera);
     };
     tick();
@@ -599,7 +654,6 @@ export default function Oss2Map3D({
       ro.disconnect();
       window.removeEventListener('resize', onOrientationOrResize);
       window.removeEventListener('orientationchange', onOrientationOrResize);
-      renderer.domElement.removeEventListener('pointerdown', onDownCapture, true);
       renderer.domElement.removeEventListener('mousedown', noAutoscroll);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
@@ -664,21 +718,46 @@ export default function Oss2Map3D({
     }
   }, [geomStatus]);
 
-  // 3. Apply level geometry opacity & wireframe toggles
+  // 3. Apply level geometry opacity, X-Ray wall backface culling, and wireframe toggles
   useEffect(() => {
     const st = threeRef.current;
     if (!st || !st.geomMesh) return;
     const op = toggles.levelOpacity;
+    const xray = toggles.xrayWalls !== false;
     st.geomMesh.visible = op > 0.01;
-    const mat = st.geomMesh.userData?.surfaceMesh?.material;
-    if (mat) {
-      mat.transparent = op < 0.99;
-      mat.opacity = op;
-      mat.depthWrite = op >= 0.85;
-      mat.wireframe = Boolean(toggles.levelWireframe);
-      mat.needsUpdate = true;
+
+    const floorMat = st.geomMesh.userData?.floorMesh?.material;
+    const wallMat = st.geomMesh.userData?.wallMesh?.material;
+    const floorOp = xray ? Math.min(0.68, op * 0.72) : op;
+    const wallOp = xray ? Math.min(0.2, op * 0.22) : Math.min(0.65, op * 0.65);
+
+    if (floorMat) {
+      floorMat.side = THREE.DoubleSide;
+      floorMat.transparent = floorOp < 0.99;
+      floorMat.opacity = floorOp;
+      floorMat.depthWrite = floorOp >= 0.55;
+      floorMat.wireframe = Boolean(toggles.levelWireframe);
+      floorMat.needsUpdate = true;
     }
-  }, [toggles.levelOpacity, toggles.levelWireframe, geomStatus]);
+    if (wallMat) {
+      wallMat.side = THREE.FrontSide;
+      wallMat.transparent = true;
+      wallMat.opacity = wallOp;
+      wallMat.depthWrite = !xray && wallOp >= 0.85;
+      wallMat.wireframe = Boolean(toggles.levelWireframe);
+      wallMat.needsUpdate = true;
+    }
+
+    if (typeof window !== 'undefined') {
+      window.__venturiMapDebug = {
+        ...(window.__venturiMapDebug || {}),
+        xrayWalls: xray,
+        floorOpacity: Number(floorOp.toFixed(3)),
+        wallOpacity: Number(wallOp.toFixed(3)),
+        wallSide: wallMat?.side ?? null,
+      };
+    }
+  }, [toggles.levelOpacity, toggles.levelWireframe, toggles.xrayWalls, geomStatus]);
 
   // 4. Rebuild semi-transparent 3D Facet Volumes
   useEffect(() => {

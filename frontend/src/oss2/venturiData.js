@@ -7,7 +7,7 @@ const BASE = typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL
 export const VENTURI_DEFAULT_ATLAS = 'star120_jp.json';
 export const VENTURI_DEFAULT_STAGE = 'Course_THI_Huge';
 export const VENTURI_DEFAULT_STAR = 'THI:100c';
-export const VENTURI_SETTINGS_KEY = 'sm64-viewer:venturi-settings-v2';
+export const VENTURI_SETTINGS_KEY = 'sm64-viewer:venturi-settings-v3';
 
 let venturiDataPromise = null;
 
