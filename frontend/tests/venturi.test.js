@@ -62,13 +62,19 @@ test(
     });
 
     try {
-      // 1. Open ?venturi=1 with 0 ROMs stored: must default to star120_jp.json + THI:100c (L13 A1)
+      // 1. Open ?venturi=1 with 0 ROMs stored: must default to star120_jp.json + THI:100c (L13 A1) + Union All ON!
       console.log('[1] Opening', `${base}?venturi=1&oss2static=1`);
       await page.goto(`${base}?venturi=1&oss2static=1`, { waitUntil: 'networkidle' });
       await page.getByTestId('venturi-timeline').waitFor({ timeout: 20_000 });
-      await page.waitForFunction(() => window.__venturiState?.starId === 'THI:100c' && window.__venturiMapDebug?.segmentCount === 2, {
-        timeout: 20_000,
-      });
+      await page.waitForFunction(
+        () =>
+          window.__venturiState?.starId === 'THI:100c' &&
+          window.__venturiMapDebug?.unionAll === true &&
+          window.__venturiMapDebug?.unionRouteCount >= 4 &&
+          new Set(window.__venturiMapDebug?.unionColors || []).size >= 4,
+        undefined,
+        { timeout: 20_000 },
+      );
 
       const headerText = await page.locator('.oss2-topbar').innerText();
       assert.match(headerText, /Venturi/i, 'Topbar must display Venturi branding');
@@ -85,7 +91,16 @@ test(
       });
       assert.ok(desktopWarnLayout.hudBottom <= desktopWarnLayout.warnTop + 1, 'Warning must sit cleanly below top HUD');
       assert.ok(desktopWarnLayout.warnBottom <= desktopWarnLayout.tlTop, 'Warning must not overlap timeline scrubber');
-      console.log('[1] No-ROM warning banner + "+ Add ROM" verified on desktop!');
+      console.log('[1] No-ROM warning banner + "+ Add ROM" + default Union All ON verified on desktop!');
+
+      // Verify Union All legend is shown by default, then toggle Union All OFF -> single-star 2-seg time-gradient route!
+      await page.getByTestId('venturi-union-legend').waitFor({ timeout: 5_000 });
+      await page.getByTestId('toggle-union-all').click();
+      await page.waitForFunction(
+        () => window.__venturiMapDebug?.unionAll === false && window.__venturiMapDebug?.segmentCount === 2,
+        undefined,
+        { timeout: 10_000 },
+      );
 
       const initState = await page.evaluate(() => ({
         v: window.__venturiState,
@@ -95,7 +110,7 @@ test(
       assert.equal(initState.v.starId, 'THI:100c', 'Default star must be THI:100c');
       assert.equal(initState.v.level, 13);
       assert.equal(initState.v.area, 1);
-      assert.equal(initState.m.segmentCount, 2, 'THI:100c L13A1 must render 2 disjoint segments');
+      assert.equal(initState.m.segmentCount, 2, 'THI:100c L13A1 (single-star mode) must render 2 disjoint segments');
       assert.equal(initState.m.timeColorRoute, true, 'Time-based route colouring must be enabled by default');
       assert.ok(initState.m.totalVertices > 500, 'Expected full THI:100c L13A1 trajectory vertices');
       assert.ok(initState.m.maxSegmentStep <= 500, `Expected zero teleport spikes, got ${initState.m.maxSegmentStep}u`);
@@ -430,11 +445,13 @@ test(
       await page.getByTestId('lens-jump-THIKoopaLooseCoin').tap();
       await page.waitForFunction(() => window.__venturiState?.activeFrame === 97466, undefined, { timeout: 10_000 });
 
-      // Tap Stages tab & verify Union All tickbox works on mobile with zero overflow
+      // Tap Stages tab & verify Union All starts ON by default on mobile and toggles cleanly OFF/ON with zero overflow
       await page.getByTestId('mobile-tab-stars').tap();
+      assert.equal(await page.evaluate(() => window.__venturiMapDebug?.unionAll), true, 'Union All must default to ON on mobile');
+      await page.getByTestId('toggle-union-all').tap();
+      await page.waitForFunction(() => window.__venturiMapDebug?.unionAll === false, undefined, { timeout: 10_000 });
       await page.getByTestId('toggle-union-all').tap();
       await page.waitForFunction(() => window.__venturiMapDebug?.unionAll === true && window.__venturiMapDebug?.unionRouteCount >= 4, undefined, { timeout: 10_000 });
-      await page.getByTestId('toggle-union-all').tap();
       await page.getByTestId('mobile-tab-lenses').tap();
 
       // Collapse & expand the mobile drawer -> canvas grows cleanly & backing buffer matches!

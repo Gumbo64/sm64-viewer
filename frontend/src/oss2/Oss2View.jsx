@@ -53,7 +53,7 @@ const GEOM_OPACITY = { solid: 1, ghost: 0.28, off: 0 };
 const DEFAULT_TOGGLES = {
   showRoute: true,
   timeColorRoute: true,
-  unionAll: false,
+  unionAll: true,
   showLensMarkers: true,
   showLens: true,
   showSide: true,
