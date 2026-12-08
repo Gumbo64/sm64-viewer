@@ -36,6 +36,8 @@ import Oss2Map3D from './Oss2Map3D';
 import Oss2AtlasExplorer from './Oss2AtlasExplorer';
 import FacetReplayButtons from './ReplayButtons';
 import VenturiLiveDock from './VenturiLiveDock';
+import DropZone from '../components/DropZone';
+import { ROM_SHA1, VERSION_NAME, addRom, storedVersions } from '../lib/roms';
 import { defaultGeomMode, nextGeomMode, saveGeomMode } from '../oss/geomPrefs';
 import './oss2.css';
 
@@ -82,6 +84,49 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
   const isMobileLandscape = viewportMode === 'mobile-landscape';
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(true);
   const [mobileTab, setMobileTab] = useState('lenses'); // 'lenses' | 'stars' | 'live' | 'details'
+
+  // Track stored SM64 ROMs so we can prompt cleanly when US ROM (level geometry) is missing
+  const [storedRoms, setStoredRoms] = useState(null); // null = checking | string[]
+  const [romSeq, setRomSeq] = useState(0);
+  const [romWarningDismissed, setRomWarningDismissed] = useState(false);
+  const [romModalOpen, setRomModalOpen] = useState(false);
+  const [romModalBusy, setRomModalBusy] = useState(false);
+  const [romModalError, setRomModalError] = useState(null);
+
+  const refreshStoredRoms = useCallback(async () => {
+    try {
+      const vs = await storedVersions();
+      setStoredRoms(vs);
+      return vs;
+    } catch {
+      setStoredRoms([]);
+      return [];
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshStoredRoms();
+  }, [refreshStoredRoms]);
+
+  const handleRomFileUpload = useCallback(
+    async (file) => {
+      setRomModalError(null);
+      setRomModalBusy(true);
+      try {
+        await addRom(await file.arrayBuffer());
+        const vs = await refreshStoredRoms();
+        setRomSeq((s) => s + 1);
+        if (vs.includes('us')) {
+          setRomModalOpen(false);
+        }
+      } catch (e) {
+        setRomModalError(String(e?.message ?? e));
+      } finally {
+        setRomModalBusy(false);
+      }
+    },
+    [refreshStoredRoms],
+  );
 
   useEffect(() => {
     const onResize = () => setViewportMode(getViewportMode());
@@ -1014,6 +1059,44 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
     return Math.round(selectedStar.start_frame + ratio * (selectedStar.end_frame - selectedStar.start_frame));
   }, [selectedStar]);
 
+  // Build non-overlapping amber warning pill when US ROM (needed for 3D level geometry) is not loaded
+  const showRomWarning = Array.isArray(storedRoms) && !storedRoms.includes('us') && !romWarningDismissed;
+  const romWarningBanner = showRomWarning ? (
+    <div className="venturi-rom-warning" role="status" data-testid="venturi-rom-warning">
+      <span className="venturi-rom-warning-text">
+        <span aria-hidden="true">⚠</span>{' '}
+        {isMobile
+          ? storedRoms.includes('jp')
+            ? 'Add US ROM for 3D level geometry'
+            : 'No ROM — add ROM for level geometry'
+          : storedRoms.includes('jp')
+            ? 'JP ROM loaded — add a US SM64 ROM (.z64) to render 3D level geometry'
+            : 'No ROM loaded — add a SM64 ROM to render 3D level geometry & live replay'}
+      </span>
+      <div className="venturi-rom-warning-actions">
+        <button
+          className="oss2-btn primary venturi-rom-add-btn"
+          data-testid="venturi-add-rom-btn"
+          onClick={() => {
+            setRomModalError(null);
+            setRomModalOpen(true);
+          }}
+        >
+          + Add ROM
+        </button>
+        <button
+          className="venturi-rom-dismiss"
+          data-testid="venturi-rom-dismiss"
+          onClick={() => setRomWarningDismissed(true)}
+          aria-label="Dismiss ROM warning"
+          title="Dismiss for this session"
+        >
+          ×
+        </button>
+      </div>
+    </div>
+  ) : null;
+
   // Build on-canvas Time-Color Legend + Interactive Frame Scrubber overlay for 3D viewport
   const routeOverlay = selectedStar && effectiveFrame != null ? (
     <div className={`venturi-timeline-overlay${isMobile ? ' is-mobile' : ''}${isMobileLandscape ? ' is-landscape' : ''}`} data-testid="venturi-timeline">
@@ -1465,6 +1548,8 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                 activeSample={activeSample}
                 onJumpLens={handleJumpLensFirstEntry}
                 routeOverlay={routeOverlay}
+                romWarning={romWarningBanner}
+                romSeq={romSeq}
                 isMobile
               />
             </div>
@@ -2133,6 +2218,8 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
             activeSample={activeSample}
             onJumpLens={handleJumpLensFirstEntry}
             routeOverlay={routeOverlay}
+            romWarning={romWarningBanner}
+            romSeq={romSeq}
           />
 
           {/* RIGHT PANEL: Lens Inspector + Lenses Hit in Star + Lenses in Area */}
@@ -2467,6 +2554,47 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
           selectedStarId={selectedStar?.id}
           onJumpLensFirstEntry={handleJumpLensFirstEntry}
         />
+      )}
+
+      {romModalOpen && (
+        <div
+          className="rom-dialog-backdrop"
+          data-testid="venturi-rom-modal"
+          onClick={(e) => e.target === e.currentTarget && !romModalBusy && setRomModalOpen(false)}
+        >
+          <div className="card rom-dialog" role="dialog" aria-label="Add a Super Mario 64 ROM">
+            <h2>Add Super Mario 64 ROM</h2>
+            <p className="small">
+              Stored locally in your browser (IndexedDB) — never uploaded. Drop a <b>US .z64</b> ROM to render 3D level geometry, and/or a <b>JP .z64</b> ROM for live 120★ WASM replay.
+            </p>
+            <div className="oss2-pills" style={{ marginBottom: 10 }}>
+              <span className={`oss2-pill ${storedRoms?.includes('us') ? 'bool-on' : 'dim'}`}>
+                US (3D Level Geometry): {storedRoms?.includes('us') ? 'Loaded ✓' : 'Not loaded'}
+              </span>
+              <span className={`oss2-pill ${storedRoms?.includes('jp') ? 'bool-on' : 'dim'}`}>
+                JP (120★ Live Replay): {storedRoms?.includes('jp') ? 'Loaded ✓' : 'Not loaded'}
+              </span>
+            </div>
+            <DropZone
+              accept=".z64"
+              onFile={handleRomFileUpload}
+              label={romModalBusy ? 'Checking & storing ROM…' : 'Drop a US or JP .z64 ROM here or click to choose'}
+            />
+            {romModalError && <p className="error">{romModalError}</p>}
+            <p className="muted small rom-hashes">
+              {['us', 'jp'].map((v) => (
+                <span key={v}>
+                  {VERSION_NAME[v]}: SHA-1 <span className="mono">{ROM_SHA1[v]}</span>
+                </span>
+              ))}
+            </p>
+            <div className="row end">
+              <button className="oss2-btn" onClick={() => setRomModalOpen(false)} disabled={romModalBusy}>
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

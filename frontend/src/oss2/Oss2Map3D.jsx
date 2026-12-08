@@ -245,6 +245,8 @@ export default function Oss2Map3D({
   activeSample = null,
   onJumpLens = null,
   routeOverlay = null,
+  romWarning = null,
+  romSeq = 0,
   isMobile = false,
 }) {
   const hostRef = useRef(null);
@@ -650,7 +652,16 @@ export default function Oss2Map3D({
     return () => {
       cancelled = true;
     };
-  }, [level, area]);
+  }, [level, area, romSeq]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.__venturiMapDebug = {
+        ...(window.__venturiMapDebug || {}),
+        geomStatus,
+      };
+    }
+  }, [geomStatus]);
 
   // 3. Apply level geometry opacity & wireframe toggles
   useEffect(() => {
@@ -1371,50 +1382,53 @@ export default function Oss2Map3D({
         )}
       </div>
 
-      <div className="oss2-hud-top">
-        <div className="oss2-hud-chip">
-          <b>{formatLevelArea(level, area)}</b>
-          {selectedStar && (
-            <>
-              <span className="oss2-muted">·</span>
-              <span style={{ color: '#7dd3fc', fontWeight: 600 }}>{selectedStar.title}</span>
-              <span className="oss2-muted">·</span>
-              <span>{starRouteSegments.length} seg{starRouteSegments.length === 1 ? '' : 's'}</span>
-            </>
-          )}
-          {filteredCells.length > 0 && (
-            <>
-              <span className="oss2-muted">·</span>
-              <span>{formatNum(filteredCells.length)} cells</span>
-            </>
-          )}
-          <span className="oss2-muted">·</span>
-          <span>{facetsInLevel?.length || 0} Lenses</span>
-          {geomStatus === 'loading' && <span className="oss2-pill dim">Loading ROM mesh…</span>}
-          {geomStatus === 'none' && <span className="oss2-pill dim">No collision table</span>}
-          {geomStatus === 'err' && <span className="oss2-pill dim">ROM-less preview</span>}
+      <div className="oss2-hud-top-stack">
+        <div className="oss2-hud-top">
+          <div className="oss2-hud-chip">
+            <b>{formatLevelArea(level, area)}</b>
+            {selectedStar && (
+              <>
+                <span className="oss2-muted">·</span>
+                <span style={{ color: '#7dd3fc', fontWeight: 600 }}>{selectedStar.title}</span>
+                <span className="oss2-muted">·</span>
+                <span>{starRouteSegments.length} seg{starRouteSegments.length === 1 ? '' : 's'}</span>
+              </>
+            )}
+            {filteredCells.length > 0 && (
+              <>
+                <span className="oss2-muted">·</span>
+                <span>{formatNum(filteredCells.length)} cells</span>
+              </>
+            )}
+            <span className="oss2-muted">·</span>
+            <span>{facetsInLevel?.length || 0} Lenses</span>
+            {geomStatus === 'loading' && <span className="oss2-pill dim">Loading ROM mesh…</span>}
+            {geomStatus === 'none' && !romWarning && <span className="oss2-pill dim">No ROM mesh</span>}
+            {geomStatus === 'err' && !romWarning && <span className="oss2-pill dim">ROM-less preview</span>}
+          </div>
+          <div className="oss2-hud-chip oss2-hud-tools">
+            {onFit && (
+              <button
+                className="oss2-btn oss2-hud-btn"
+                onClick={onFit}
+                title="Point the camera at the level geometry and star route"
+              >
+                Fit
+              </button>
+            )}
+            {onCycleGeom && (
+              <button
+                className={`oss2-btn oss2-hud-btn${geomMode !== 'off' ? ' active' : ''}`}
+                aria-pressed={geomMode !== 'off'}
+                onClick={onCycleGeom}
+                title="Level collision geometry: solid, see-through, off (remembered per area)"
+              >
+                Geometry: {geomMode === 'ghost' ? 'see-through' : geomMode}
+              </button>
+            )}
+          </div>
         </div>
-        <div className="oss2-hud-chip oss2-hud-tools">
-          {onFit && (
-            <button
-              className="oss2-btn oss2-hud-btn"
-              onClick={onFit}
-              title="Point the camera at the level geometry and star route"
-            >
-              Fit
-            </button>
-          )}
-          {onCycleGeom && (
-            <button
-              className={`oss2-btn oss2-hud-btn${geomMode !== 'off' ? ' active' : ''}`}
-              aria-pressed={geomMode !== 'off'}
-              onClick={onCycleGeom}
-              title="Level collision geometry: solid, see-through, off (remembered per area)"
-            >
-              Geometry: {geomMode === 'ghost' ? 'see-through' : geomMode}
-            </button>
-          )}
-        </div>
+        {romWarning}
       </div>
 
       {routeOverlay}

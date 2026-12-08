@@ -19,9 +19,11 @@ import { preview } from 'vite';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.join(here, '..');
 const ROM_JP = process.env.SM64_ROM_JP ?? path.join(here, '../../../baserom.jp.z64');
+const ROM_US = process.env.SM64_ROM ?? path.join(here, '../../../sm64-binds/baserom.us.z64');
 const distIndex = path.join(rootDir, 'dist/index.html');
 const missingDist = !fs.existsSync(distIndex);
 const hasJpRom = fs.existsSync(ROM_JP);
+const hasUsRom = fs.existsSync(ROM_US);
 
 let server;
 let browser;
@@ -71,6 +73,19 @@ test(
       const headerText = await page.locator('.oss2-topbar').innerText();
       assert.match(headerText, /Venturi/i, 'Topbar must display Venturi branding');
       assert.match(headerText, /Lenses/i, 'Topbar must use Lenses terminology');
+
+      // Verify No-ROM warning banner + "+ Add ROM" button appears when 0 ROMs are stored (and never overlaps HUD/scrubber)
+      await page.getByTestId('venturi-rom-warning').waitFor({ timeout: 10_000 });
+      await page.getByTestId('venturi-add-rom-btn').waitFor({ timeout: 5_000 });
+      const desktopWarnLayout = await page.evaluate(() => {
+        const hud = document.querySelector('.oss2-hud-top')?.getBoundingClientRect();
+        const warn = document.querySelector('[data-testid="venturi-rom-warning"]')?.getBoundingClientRect();
+        const tl = document.querySelector('[data-testid="venturi-timeline"]')?.getBoundingClientRect();
+        return { hudBottom: hud?.bottom ?? 0, warnTop: warn?.top ?? 0, warnBottom: warn?.bottom ?? 0, tlTop: tl?.top ?? 9999 };
+      });
+      assert.ok(desktopWarnLayout.hudBottom <= desktopWarnLayout.warnTop + 1, 'Warning must sit cleanly below top HUD');
+      assert.ok(desktopWarnLayout.warnBottom <= desktopWarnLayout.tlTop, 'Warning must not overlap timeline scrubber');
+      console.log('[1] No-ROM warning banner + "+ Add ROM" verified on desktop!');
 
       const initState = await page.evaluate(() => ({
         v: window.__venturiState,
@@ -188,7 +203,21 @@ test(
       assert.ok(page.url().includes('oss2=1'), 'Alias ?oss2=1 should preserve oss2 query param');
       console.log('[4] ?oss2=1 alias verified!');
 
-      // 5. Live JP ROM Savestate Backward Seeking Test (if baserom.jp.z64 is present)
+      // 5. Add US ROM via "+ Add ROM" button -> warning banner disappears & 3D level geometry loads cleanly!
+      if (hasUsRom) {
+        console.log('[5a] Clicking "+ Add ROM" and loading US ROM for 3D level geometry');
+        await page.goto(`${base}?venturi=1&oss2static=1`, { waitUntil: 'networkidle' });
+        await page.getByTestId('venturi-rom-warning').waitFor({ timeout: 10_000 });
+        await page.getByTestId('venturi-add-rom-btn').click();
+        await page.getByTestId('venturi-rom-modal').waitFor({ timeout: 5_000 });
+        await page.locator('[data-testid="venturi-rom-modal"] input[type=file]').setInputFiles(ROM_US);
+        await page.getByTestId('venturi-rom-warning').waitFor({ state: 'detached', timeout: 20_000 });
+        await page.waitForFunction(() => window.__venturiMapDebug?.geomStatus === 'ready', undefined, { timeout: 20_000 });
+        assert.equal(await page.evaluate(() => window.__venturiState?.starId), 'THI:100c', 'Adding ROM must preserve active star');
+        console.log('[5a] US ROM loaded via "+ Add ROM": warning dismissed & 3D level geometry ready!');
+      }
+
+      // 5b. Live JP ROM Savestate Backward Seeking Test (if baserom.jp.z64 is present)
       if (hasJpRom) {
         console.log('[5] Testing Live JP SM64 WASM savestate backward seeking on THI:100c');
         await page.goto(`${base}?venturi=1&oss2static=1`, { waitUntil: 'networkidle' });
@@ -274,7 +303,7 @@ test(
         const canvas = document.querySelector('.oss2-canvas-host canvas');
         const host = document.querySelector('.oss2-canvas-host');
         const topbar = document.querySelector('.oss2-topbar');
-        const hudTop = document.querySelector('.oss2-hud-top');
+        const hudTop = document.querySelector('.oss2-hud-top-stack') || document.querySelector('.oss2-hud-top');
         const tl = document.querySelector('[data-testid="venturi-timeline"]');
         const scrub = document.querySelector('[data-testid="venturi-scrubber"]');
         const cr = canvas?.getBoundingClientRect();
@@ -323,8 +352,10 @@ test(
       assert.equal(p1.canvasTouchAction, 'none', '3D canvas must have touch-action: none');
       assert.ok(Math.abs(p1.bufW - Math.round(p1.cssW * p1.dpr)) <= 2, `Portrait canvas bufW=${p1.bufW} != cssW*dpr=${Math.round(p1.cssW * p1.dpr)}`);
       assert.ok(Math.abs(p1.bufH - Math.round(p1.cssH * p1.dpr)) <= 2, `Portrait canvas bufH=${p1.bufH} != cssH*dpr=${Math.round(p1.cssH * p1.dpr)}`);
-      assert.ok(p1.hudBottom <= p1.tlTop, `Portrait HUD (${p1.hudBottom}) overlaps timeline (${p1.tlTop})`);
-      console.log(`[M1] Portrait verified: canvas=${p1.cssW}x${p1.cssH} (buf ${p1.bufW}x${p1.bufH}), scrubber=${p1.scrubberH}px`);
+      assert.ok(p1.hudBottom <= p1.tlTop, `Portrait HUD/warning (${p1.hudBottom}) overlaps timeline (${p1.tlTop})`);
+      assert.equal(await page.getByTestId('venturi-rom-warning').isVisible(), true, 'No-ROM warning must be visible on mobile portrait');
+      assert.equal(await page.getByTestId('venturi-add-rom-btn').isVisible(), true, '+ Add ROM button must be visible on mobile portrait');
+      console.log(`[M1] Portrait verified: canvas=${p1.cssW}x${p1.cssH} (buf ${p1.bufW}x${p1.bufH}), scrubber=${p1.scrubberH}px, No-ROM warning clean`);
 
       // Tap a Lens in the mobile drawer -> must jump activeFrame cleanly
       await page.getByTestId('lens-jump-THIKoopaLooseCoin').tap();
@@ -353,8 +384,12 @@ test(
       assert.ok(l1.cssW >= 400 && l1.cssH >= 200, `Landscape canvas too small: ${l1.cssW}x${l1.cssH}`);
       assert.ok(Math.abs(l1.bufW - Math.round(l1.cssW * l1.dpr)) <= 2, `Rotated bufW=${l1.bufW} != cssW*dpr=${Math.round(l1.cssW * l1.dpr)}`);
       assert.ok(Math.abs(l1.bufH - Math.round(l1.cssH * l1.dpr)) <= 2, `Rotated bufH=${l1.bufH} != cssH*dpr=${Math.round(l1.cssH * l1.dpr)}`);
-      assert.ok(l1.hudBottom <= l1.tlTop, `Landscape HUD (${l1.hudBottom}) overlaps timeline (${l1.tlTop})`);
-      console.log(`[M2] Landscape verified: topbar=${l1.topbarH}px, canvas=${l1.cssW}x${l1.cssH} (buf ${l1.bufW}x${l1.bufH})`);
+      assert.ok(l1.hudBottom <= l1.tlTop, `Landscape HUD/warning (${l1.hudBottom}) overlaps timeline (${l1.tlTop})`);
+      assert.equal(await page.getByTestId('venturi-rom-warning').isVisible(), true, 'No-ROM warning must be visible on mobile landscape');
+      // Verify dismiss button cleanly hides the warning banner
+      await page.getByTestId('venturi-rom-dismiss').tap();
+      await page.getByTestId('venturi-rom-warning').waitFor({ state: 'detached', timeout: 5_000 });
+      console.log(`[M2] Landscape verified: topbar=${l1.topbarH}px, canvas=${l1.cssW}x${l1.cssH} (buf ${l1.bufW}x${l1.bufH}), warning non-overlapping & dismissible`);
 
       // Tap earlier Lens in landscape right drawer -> backward jump to f96135!
       await page.getByTestId('lens-jump-THIBljSites').tap();
