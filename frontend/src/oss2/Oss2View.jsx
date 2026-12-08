@@ -2021,7 +2021,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
             </div>
 
             {mobileDrawerOpen && (
-              <aside className="venturi-mobile-drawer" data-testid="mobile-drawer">
+              <aside className={`venturi-mobile-drawer${mobileTab === 'gates' ? ' is-gates' : ''}`} data-testid="mobile-drawer">
                 <div className="venturi-mobile-tabs" role="tablist" aria-label="Mobile panel sections">
                   {[
                     ['lenses', `Lenses (${starLensMarkers.length || facetsInLevel.length})`],
@@ -2043,7 +2043,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                   ))}
                 </div>
 
-                <div className="venturi-mobile-drawer-body">
+                <div className={`venturi-mobile-drawer-body${mobileTab === 'gates' ? ' is-gates' : ''}`}>
                   {mobileTab === 'lenses' && (
                     <>
                       {!selectedRun && (selectedStar || toggles.unionAll) && displayedLensMarkers.length > 0 && (
@@ -2224,9 +2224,11 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                       romMode={gatesRomMode}
                       onRomModeChange={setGatesRomMode}
                       activeStarId={selectedStar?.id}
+                      activeLevel={levelArea?.level ?? null}
                       onSelectVisit={handleSelectGateVisit}
                       onFocusPoint={handleFocusGatePoint}
                       onWatchReplay={handleWatchGateVisit}
+                      onViewFull3D={() => setMobileDrawerOpen(false)}
                       compact
                     />
                   )}
@@ -2874,6 +2876,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                       romMode={gatesRomMode}
                       onRomModeChange={setGatesRomMode}
                       activeStarId={selectedStar?.id}
+                      activeLevel={levelArea?.level ?? null}
                       onSelectVisit={handleSelectGateVisit}
                       onFocusPoint={handleFocusGatePoint}
                       onWatchReplay={handleWatchGateVisit}

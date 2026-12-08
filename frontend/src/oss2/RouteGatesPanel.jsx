@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatClock, formatNum } from './api';
 
 const DGT_LIST = ['-1', '-2', '-4', '-8', '-16', '-32', '-64'];
@@ -9,7 +9,7 @@ const FILTERS = [
   ['rng', 'RNG Gates'],
   ['gt', 'GT Gates'],
   ['gt1', 'GT-1 Fragile'],
-  ['special', 'Special (Cam/Warp/Slot)'],
+  ['special', 'Special'],
   ['manip', '0f Manips'],
 ];
 
@@ -108,12 +108,16 @@ function GateBadges({ v, compact = false }) {
     <span className="vg-badge-row">
       {hasRng && (
         <span className={`vg-badge ${rngBadgeTone(v.rng_class)}`} title={`RNG: ${v.rng_class} (${v.rng_precision})`}>
-          RNG {compact ? v.rng_class.split(' ')[0] : v.rng_precision}
+          RNG {compact ? `${v.rng_pass}/${v.rng_trials}` : v.rng_precision}
         </span>
       )}
       {hasGt && (
         <span className={`vg-badge ${gtBadgeTone(v.gt_class)}`} title={`GT: ${v.gt_class} (${v.gt_precision})`}>
-          {v.gt_class === 'GT-64 Locked' ? 'GT-64' : v.gt_class === 'GT-1 Fragile' ? `GT-1 · ${v.gt_precision}` : v.gt_class}
+          {v.gt_class === 'GT-64 Locked'
+            ? 'GT-64'
+            : v.gt_class === 'GT-1 Fragile'
+              ? (compact ? 'GT-1' : `GT-1 · ${v.gt_precision}`)
+              : v.gt_class}
         </span>
       )}
       {tags.map((t) => (
@@ -132,9 +136,11 @@ export default function RouteGatesPanel({
   romMode = 'jp', // 'jp' | 'us' | 'compare'
   onRomModeChange,
   activeStarId,
+  activeLevel = null,
   onSelectVisit, // ({ rom, visit, venturiStarId })
   onFocusPoint, // ({ rom, visit, frame, level, area, pos, label, kind })
   onWatchReplay, // ({ rom, visit })
+  onViewFull3D = null, // optional mobile helper to collapse drawer after jumping
   compact = false,
 }) {
   const [filter, setFilter] = useState('all');
@@ -142,6 +148,7 @@ export default function RouteGatesPanel({
   const [collapseInvariant, setCollapseInvariant] = useState(true);
   const [expandedGroups, setExpandedGroups] = useState(() => new Set());
   const [expandedKey, setExpandedKey] = useState(null);
+  const scrollRef = useRef(null);
 
   const toggleGroup = (gid) => {
     setExpandedGroups((prev) => {
@@ -155,7 +162,8 @@ export default function RouteGatesPanel({
   const activeRoute = romMode === 'us' ? data?.us : data?.jp;
   const summary = activeRoute?.summary;
 
-  // Filtered rows for JP / US single-ROM modes
+  // ALWAYS show the FULL route list (all 106 chronological visits / 121 stars), NEVER filtered by the active 3D stage!
+  // Only the user's explicit filter chips and search input narrow the list.
   const filteredVisits = useMemo(() => {
     if (!activeRoute?.visits) return [];
     const q = search.trim().toLowerCase();
@@ -187,7 +195,6 @@ export default function RouteGatesPanel({
       .map((v) => ({ ...v, _key: `${romMode}:v${v.visit_idx}` }));
   }, [activeRoute, filter, search, romMode]);
 
-  // Filtered rows for US vs JP Compare mode
   const filteredCompare = useMemo(() => {
     if (!data?.compare) return [];
     const q = search.trim().toLowerCase();
@@ -230,6 +237,49 @@ export default function RouteGatesPanel({
     [filteredCompare, collapseInvariant],
   );
 
+  // Identify which visit matches the currently shown 3D star/stage (for highlight + "Jump to current" scroll button)
+  const currentVisit = useMemo(() => {
+    if (!filteredVisits.length) return null;
+    if (activeStarId) {
+      const exact = filteredVisits.find((v) => v.venturi_star_id === activeStarId);
+      if (exact) return exact;
+    }
+    if (activeLevel != null) {
+      return filteredVisits.find((v) => v.level === activeLevel) || null;
+    }
+    return null;
+  }, [filteredVisits, activeStarId, activeLevel]);
+
+  const scrollToCurrentVisit = () => {
+    if (!currentVisit) return;
+    // If inside a collapsed invariant group, expand that group first
+    const grp = groupedVisits.find(
+      (g) => g.type === 'group' && g.items.some((it) => it._key === currentVisit._key),
+    );
+    if (grp) {
+      setExpandedGroups((prev) => new Set(prev).add(grp.id));
+    }
+    requestAnimationFrame(() => {
+      const el = scrollRef.current?.querySelector(`[data-visit-key="${currentVisit._key}"]`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const rows = romMode === 'compare' ? groupedCompare : groupedVisits;
+    const flatCount = romMode === 'compare' ? filteredCompare.length : filteredVisits.length;
+    window.__venturiGatesDebug = {
+      romMode,
+      filter,
+      collapseInvariant,
+      totalVisitsInRoute: activeRoute?.visits?.length ?? 0,
+      filteredCount: flatCount,
+      collapsedGroupCount: rows.filter((r) => r.type === 'group').length,
+      currentVisitName: currentVisit?.name || null,
+    };
+  }, [romMode, filter, collapseInvariant, activeRoute, filteredVisits.length, filteredCompare.length, groupedVisits, groupedCompare, currentVisit]);
+
   if (loading && !data) {
     return <div className="vg-empty">Loading US &amp; JP route gate measurements…</div>;
   }
@@ -250,8 +300,101 @@ export default function RouteGatesPanel({
     }
   };
 
+  const renderPinButtons = (v, romKey) => (
+    <div className="vg-col-pins" onClick={(e) => e.stopPropagation()}>
+      {v.rng_crit && (
+        <button
+          className="vg-pin-btn pin-rng"
+          data-testid={`pin-rng-${v.name}`}
+          title={`Jump 3D camera to RNG critical divergence @ f${v.rng_crit.frame} (${v.rng_crit.reason})`}
+          onClick={() =>
+            onFocusPoint?.({
+              rom: romKey,
+              visit: v,
+              frame: v.rng_crit.frame,
+              level: v.rng_crit.level,
+              area: v.rng_crit.area,
+              pos: v.rng_crit.pos,
+              label: `${v.name} RNG crit`,
+              kind: 'rng_crit',
+            })
+          }
+        >
+          🔴 f{v.rng_crit.frame}
+        </button>
+      )}
+      {v.gt_crit && (
+        <button
+          className="vg-pin-btn pin-gt"
+          data-testid={`pin-gt-${v.name}`}
+          title={`Jump 3D camera to GT(${v.gt_crit.dgt}) critical divergence @ f${v.gt_crit.frame} (${v.gt_crit.reason})`}
+          onClick={() =>
+            onFocusPoint?.({
+              rom: romKey,
+              visit: v,
+              frame: v.gt_crit.frame,
+              level: v.gt_crit.level,
+              area: v.gt_crit.area,
+              pos: v.gt_crit.pos,
+              label: `${v.name} GT(${v.gt_crit.dgt}) crit`,
+              kind: 'gt_crit',
+            })
+          }
+        >
+          🟠 f{v.gt_crit.frame}
+        </button>
+      )}
+      {v.manip_spots?.length > 0 && (
+        <button
+          className="vg-pin-btn pin-manip"
+          data-testid={`pin-manip-${v.name}`}
+          title={`Jump to 0f manip spot (${v.manip_spots.length} mined in/before this visit)`}
+          onClick={() => {
+            const m = v.manip_spots[0];
+            onFocusPoint?.({
+              rom: romKey,
+              visit: v,
+              frame: m.frame,
+              level: m.level,
+              area: m.area,
+              pos: m.pos,
+              label: `0f ${m.label}`,
+              kind: 'manip',
+            });
+          }}
+        >
+          🟢 0f×{v.manip_spots.length}
+        </button>
+      )}
+      {v.rng_lenses?.length > 0 && !v.manip_spots?.length && (
+        <button
+          className="vg-pin-btn pin-lens"
+          title={`Jump to RngLens choke sphere ${v.rng_lenses[0].name}`}
+          onClick={() => {
+            const rl = v.rng_lenses[0];
+            if (rl.center) {
+              onFocusPoint?.({
+                rom: romKey,
+                visit: v,
+                frame: v.spawn_f || v.entry_f,
+                level: rl.level,
+                area: rl.area,
+                pos: rl.center,
+                label: rl.name,
+                kind: 'rng_lens',
+              });
+            }
+          }}
+        >
+          🩵 Lens×{v.rng_lenses.length}
+        </button>
+      )}
+    </div>
+  );
+
   const renderVisitRow = (v) => {
-    const isSel = expandedKey === v._key || (activeStarId && v.venturi_star_id === activeStarId);
+    const isCurrent = Boolean(activeStarId && v.venturi_star_id === activeStarId);
+    const isSel = expandedKey === v._key || isCurrent;
     const isExpanded = expandedKey === v._key;
     const starRange =
       v.stars.length > 1
@@ -261,41 +404,84 @@ export default function RouteGatesPanel({
           : `#${v.stars[0]?.star_num ?? ''}`;
     const rawDelta = romMode === 'us' ? v.jp_delta : v.us_delta;
     const romKey = romMode === 'us' ? 'us' : 'jp';
+    const hasPins = Boolean(v.rng_crit || v.gt_crit || v.manip_spots?.length > 0 || v.rng_lenses?.length > 0);
 
     return (
-      <div key={v._key} className={`vg-row-wrap${isSel ? ' active' : ''}${v.is_invariant ? ' is-inv' : ''}`}>
-        <div
-          className="vg-row"
-          data-testid={`gate-visit-${v.name}`}
-          onClick={() => {
-            setExpandedKey(isExpanded ? null : v._key);
-            onSelectVisit?.({ rom: romKey, visit: v, venturiStarId: v.venturi_star_id });
-          }}
-          title="Click to sync 3D Route Viewer to this segment & toggle gate details"
-        >
-          <div className="vg-col-visit">
-            <span className="vg-caret">{isExpanded ? '▾' : '▸'}</span>
-            <span className="vg-star-num oss2-mono">{starRange}</span>
-            <b className="vg-visit-name">{v.name}</b>
-            <span className="oss2-muted vg-level-tag">L{v.level}A{v.area}</span>
-            {v.in_zero_gt_tail && (
-              <span className="vg-badge gate-tail" title="Inside Zero-GT-Gate Endgame Tail (post-SL)">
-                0-GT TAIL
+      <div
+        key={v._key}
+        data-visit-key={v._key}
+        className={`vg-row-wrap${isSel ? ' active' : ''}${v.is_invariant ? ' is-inv' : ''}`}
+      >
+        {compact ? (
+          /* Clean Stacked Mobile Card Layout (Zero Horizontal Overflow at 375px!) */
+          <div
+            className="vg-card-mobile"
+            data-testid={`gate-visit-${v.name}`}
+            onClick={() => {
+              setExpandedKey(isExpanded ? null : v._key);
+              onSelectVisit?.({ rom: romKey, visit: v, venturiStarId: v.venturi_star_id });
+            }}
+          >
+            <div className="vg-card-top">
+              <div className="vg-col-visit">
+                <span className="vg-caret">{isExpanded ? '▾' : '▸'}</span>
+                <span className="vg-star-num oss2-mono">{starRange}</span>
+                <b className="vg-visit-name">{v.name}</b>
+                <span className="oss2-muted vg-level-tag">L{v.level}A{v.area}</span>
+                {isCurrent && <span className="vg-badge gate-cur">NOW</span>}
+              </div>
+              <div className="vg-card-dur oss2-mono">
+                <span>{v.duration}f</span>
+                <span className={deltaToneClass(rawDelta)}>{formatDelta(rawDelta)}</span>
+              </div>
+            </div>
+            <div className="vg-card-mid">
+              <GateBadges v={v} compact />
+              <span className="vg-card-meta oss2-mono">
+                <span>{v.entry_rng}</span>
+                <span>gt{v.entry_gt_mod64}</span>
+                {v.cam_bit2_toggled && <span className="vg-cf-flip">cf:{v.cf_entry}→{v.cf_exit}</span>}
               </span>
+            </div>
+            {(hasPins || !v.gt_invariant) && (
+              <div className="vg-card-bot">
+                {!v.gt_invariant && <DgtMiniMatrix dgt={v.dgt_results} />}
+                {hasPins && renderPinButtons(v, romKey)}
+              </div>
             )}
           </div>
+        ) : (
+          /* Crisp Multi-Column Desktop Row */
+          <div
+            className="vg-row"
+            data-testid={`gate-visit-${v.name}`}
+            onClick={() => {
+              setExpandedKey(isExpanded ? null : v._key);
+              onSelectVisit?.({ rom: romKey, visit: v, venturiStarId: v.venturi_star_id });
+            }}
+            title="Click to jump 3D Route Viewer directly to this segment & toggle gate details"
+          >
+            <div className="vg-col-visit">
+              <span className="vg-caret">{isExpanded ? '▾' : '▸'}</span>
+              <span className="vg-star-num oss2-mono">{starRange}</span>
+              <b className="vg-visit-name">{v.name}</b>
+              <span className="oss2-muted vg-level-tag">L{v.level}A{v.area}</span>
+              {isCurrent && <span className="vg-badge gate-cur">CURRENT</span>}
+              {v.in_zero_gt_tail && (
+                <span className="vg-badge gate-tail" title="Inside Zero-GT-Gate Endgame Tail (post-SL)">
+                  0-GT TAIL
+                </span>
+              )}
+            </div>
 
-          <div className="vg-col-gates">
-            <GateBadges v={v} compact={compact} />
-          </div>
+            <div className="vg-col-gates">
+              <GateBadges v={v} />
+            </div>
 
-          {!compact && (
             <div className="vg-col-dgt">
               <DgtMiniMatrix dgt={v.dgt_results} />
             </div>
-          )}
 
-          {!compact && (
             <div className="vg-col-entry oss2-mono">
               <span title="Entry gRandomSeed16">{v.entry_rng}</span>
               <span className="oss2-muted">gt{v.entry_gt_mod64}</span>
@@ -303,105 +489,17 @@ export default function RouteGatesPanel({
                 cf:{v.cf_entry}
               </span>
             </div>
-          )}
 
-          <div className="vg-col-pins" onClick={(e) => e.stopPropagation()}>
-            {v.rng_crit && (
-              <button
-                className="vg-pin-btn pin-rng"
-                data-testid={`pin-rng-${v.name}`}
-                title={`Jump 3D camera to RNG critical divergence @ f${v.rng_crit.frame} (${v.rng_crit.reason})`}
-                onClick={() =>
-                  onFocusPoint?.({
-                    rom: romKey,
-                    visit: v,
-                    frame: v.rng_crit.frame,
-                    level: v.rng_crit.level,
-                    area: v.rng_crit.area,
-                    pos: v.rng_crit.pos,
-                    label: `${v.name} RNG crit`,
-                    kind: 'rng_crit',
-                  })
-                }
-              >
-                🔴 f{v.rng_crit.frame}
-              </button>
-            )}
-            {v.gt_crit && (
-              <button
-                className="vg-pin-btn pin-gt"
-                data-testid={`pin-gt-${v.name}`}
-                title={`Jump 3D camera to GT(${v.gt_crit.dgt}) critical divergence @ f${v.gt_crit.frame} (${v.gt_crit.reason})`}
-                onClick={() =>
-                  onFocusPoint?.({
-                    rom: romKey,
-                    visit: v,
-                    frame: v.gt_crit.frame,
-                    level: v.gt_crit.level,
-                    area: v.gt_crit.area,
-                    pos: v.gt_crit.pos,
-                    label: `${v.name} GT(${v.gt_crit.dgt}) crit`,
-                    kind: 'gt_crit',
-                  })
-                }
-              >
-                🟠 f{v.gt_crit.frame}
-              </button>
-            )}
-            {v.manip_spots?.length > 0 && (
-              <button
-                className="vg-pin-btn pin-manip"
-                data-testid={`pin-manip-${v.name}`}
-                title={`Jump to 0f manip spot (${v.manip_spots.length} mined in/before this visit)`}
-                onClick={() => {
-                  const m = v.manip_spots[0];
-                  onFocusPoint?.({
-                    rom: romKey,
-                    visit: v,
-                    frame: m.frame,
-                    level: m.level,
-                    area: m.area,
-                    pos: m.pos,
-                    label: `0f ${m.label}`,
-                    kind: 'manip',
-                  });
-                }}
-              >
-                🟢 0f×{v.manip_spots.length}
-              </button>
-            )}
-            {v.rng_lenses?.length > 0 && !v.manip_spots?.length && (
-              <button
-                className="vg-pin-btn pin-lens"
-                title={`Jump to RngLens choke sphere ${v.rng_lenses[0].name}`}
-                onClick={() => {
-                  const rl = v.rng_lenses[0];
-                  if (rl.center) {
-                    onFocusPoint?.({
-                      rom: romKey,
-                      visit: v,
-                      frame: v.spawn_f || v.entry_f,
-                      level: rl.level,
-                      area: rl.area,
-                      pos: rl.center,
-                      label: rl.name,
-                      kind: 'rng_lens',
-                    });
-                  }
-                }}
-              >
-                🩵 Lens×{v.rng_lenses.length}
-              </button>
-            )}
-          </div>
+            {renderPinButtons(v, romKey)}
 
-          <div className="vg-col-dur oss2-mono">
-            <span>{v.duration}f</span>
-            <span className={deltaToneClass(rawDelta)} title={romMode === 'us' ? 'JP − US visit duration delta' : 'JP − US visit duration delta'}>
-              {formatDelta(rawDelta)}
-            </span>
+            <div className="vg-col-dur oss2-mono">
+              <span>{v.duration}f</span>
+              <span className={deltaToneClass(rawDelta)} title="JP − US visit duration delta">
+                {formatDelta(rawDelta)}
+              </span>
+            </div>
           </div>
-        </div>
+        )}
 
         {isExpanded && (
           <div className="vg-detail" data-testid={`gate-detail-${v.name}`}>
@@ -507,7 +605,7 @@ export default function RouteGatesPanel({
                     }
                   >
                     🩵 RngLens {rl.name} ({rl.scope}) · L{rl.level}A{rl.area} r={rl.radius}u
-                    {rl.target_seeds?.length > 0 ? ` · seeds ${rl.target_seeds.slice(0, 3).join(',')}` : ''}
+                    {rl.target_seeds?.length > 0 ? ` · ${rl.target_seeds.slice(0, 3).join(',')}` : ''}
                   </button>
                 ))}
                 {(v.manip_spots || []).slice(0, 8).map((ms) => (
@@ -545,16 +643,19 @@ export default function RouteGatesPanel({
             <div className="vg-detail-actions">
               <button
                 className="oss2-btn"
-                onClick={() => onSelectVisit?.({ rom: romKey, visit: v, venturiStarId: v.venturi_star_id })}
+                onClick={() => {
+                  onSelectVisit?.({ rom: romKey, visit: v, venturiStarId: v.venturi_star_id });
+                  if (compact && onViewFull3D) onViewFull3D();
+                }}
               >
-                🌐 Focus Segment in 3D
+                {compact ? '🌐 View Full 3D' : '🌐 Focus Segment in 3D'}
               </button>
               {romKey === 'jp' && onWatchReplay && (
                 <button
                   className="oss2-btn primary"
                   onClick={() => onWatchReplay({ rom: romKey, visit: v })}
                 >
-                  ▶ Watch in Replay Viewer (f{v.entry_f})
+                  ▶ Watch Replay (f{v.entry_f})
                 </button>
               )}
             </div>
@@ -565,41 +666,65 @@ export default function RouteGatesPanel({
   };
 
   const renderCompareRow = (r) => {
+    const isCurrent = Boolean(activeStarId && r.venturi_star_id === activeStarId);
     const isExpanded = expandedKey === r._key;
+    const onRowClick = () => {
+      setExpandedKey(isExpanded ? null : r._key);
+      const targetV = r.jp ? data.jp.visits[r.jp.visit_idx] : r.us ? data.us.visits[r.us.visit_idx] : null;
+      if (targetV) {
+        onSelectVisit?.({ rom: r.jp ? 'jp' : 'us', visit: targetV, venturiStarId: r.venturi_star_id });
+      }
+    };
+
     return (
-      <div key={r._key} className={`vg-row-wrap${r.gate_changed ? ' gate-diff' : ''}${r.is_invariant ? ' is-inv' : ''}`}>
-        <div
-          className="vg-row vg-row-cmp"
-          data-testid={`gate-cmp-${r.course_star}`}
-          onClick={() => {
-            setExpandedKey(isExpanded ? null : r._key);
-            const targetV = r.jp ? data.jp.visits[r.jp.visit_idx] : r.us ? data.us.visits[r.us.visit_idx] : null;
-            if (targetV) {
-              onSelectVisit?.({ rom: r.jp ? 'jp' : 'us', visit: targetV, venturiStarId: r.venturi_star_id });
-            }
-          }}
-        >
-          <div className="vg-col-visit">
-            <span className="vg-caret">{isExpanded ? '▾' : '▸'}</span>
-            <span className="vg-star-num oss2-mono">#{r.jp?.star_num ?? r.us?.star_num}</span>
-            <b className="vg-visit-name">{r.course_star}</b>
-            {!compact && <span className="oss2-muted vg-star-sub">{r.star_name}</span>}
-            {r.gate_changed && <span className="vg-badge gate-diff-pill">GATE Δ</span>}
+      <div
+        key={r._key}
+        className={`vg-row-wrap${isCurrent ? ' active' : ''}${r.gate_changed ? ' gate-diff' : ''}${r.is_invariant ? ' is-inv' : ''}`}
+      >
+        {compact ? (
+          <div className="vg-card-mobile" data-testid={`gate-cmp-${r.course_star}`} onClick={onRowClick}>
+            <div className="vg-card-top">
+              <div className="vg-col-visit">
+                <span className="vg-caret">{isExpanded ? '▾' : '▸'}</span>
+                <span className="vg-star-num oss2-mono">#{r.jp?.star_num ?? r.us?.star_num}</span>
+                <b className="vg-visit-name">{r.course_star}</b>
+                {r.gate_changed && <span className="vg-badge gate-diff-pill">Δ</span>}
+              </div>
+              <span className={`oss2-mono ${deltaToneClass(r.dur_delta)}`}>{formatDelta(r.dur_delta)}</span>
+            </div>
+            <div className="vg-card-cmp-line">
+              <span className="vg-rom-tag us">US</span>
+              <GateBadges v={r.us} compact />
+            </div>
+            <div className="vg-card-cmp-line">
+              <span className="vg-rom-tag jp">JP</span>
+              <GateBadges v={r.jp} compact />
+            </div>
           </div>
-          <div className="vg-col-cmp-side">
-            <span className="vg-rom-tag us">US</span>
-            <GateBadges v={r.us} compact />
+        ) : (
+          <div className="vg-row vg-row-cmp" data-testid={`gate-cmp-${r.course_star}`} onClick={onRowClick}>
+            <div className="vg-col-visit">
+              <span className="vg-caret">{isExpanded ? '▾' : '▸'}</span>
+              <span className="vg-star-num oss2-mono">#{r.jp?.star_num ?? r.us?.star_num}</span>
+              <b className="vg-visit-name">{r.course_star}</b>
+              <span className="oss2-muted vg-star-sub">{r.star_name}</span>
+              {r.gate_changed && <span className="vg-badge gate-diff-pill">GATE Δ</span>}
+            </div>
+            <div className="vg-col-cmp-side">
+              <span className="vg-rom-tag us">US</span>
+              <GateBadges v={r.us} compact />
+            </div>
+            <div className="vg-col-cmp-side">
+              <span className="vg-rom-tag jp">JP</span>
+              <GateBadges v={r.jp} compact />
+            </div>
+            <div className="vg-col-dur oss2-mono">
+              <span className={deltaToneClass(r.dur_delta)} title="JP − US visit duration">
+                {formatDelta(r.dur_delta)}
+              </span>
+            </div>
           </div>
-          <div className="vg-col-cmp-side">
-            <span className="vg-rom-tag jp">JP</span>
-            <GateBadges v={r.jp} compact />
-          </div>
-          <div className="vg-col-dur oss2-mono">
-            <span className={deltaToneClass(r.dur_delta)} title="JP − US visit duration">
-              {formatDelta(r.dur_delta)}
-            </span>
-          </div>
-        </div>
+        )}
         {isExpanded && (
           <div className="vg-detail">
             <div className="vg-detail-grid">
@@ -636,13 +761,13 @@ export default function RouteGatesPanel({
 
   return (
     <div className={`vg-shell${compact ? ' is-compact' : ''}`} data-testid="venturi-gates-panel">
-      {/* Top Toolbar: US / JP / Compare Switcher + Summary Strip */}
+      {/* Top Toolbar: US / JP / Compare Switcher + Full-Route Summary Strip */}
       <div className="vg-toolbar">
         <div className="vg-mode-switch" role="tablist" aria-label="Route version">
           {[
-            ['jp', `JP 120★ (${formatNum(data.jp.frames)}f)`],
-            ['us', `US 7310M (${formatNum(data.us.frames)}f)`],
-            ['compare', 'US vs JP Compare'],
+            ['jp', compact ? 'JP 120★' : `JP 120★ (${formatNum(data.jp.frames)}f)`],
+            ['us', compact ? 'US 7310M' : `US 7310M (${formatNum(data.us.frames)}f)`],
+            ['compare', compact ? 'Compare' : 'US vs JP Compare'],
           ].map(([k, label]) => (
             <button
               key={k}
@@ -659,11 +784,11 @@ export default function RouteGatesPanel({
 
         {summary && (
           <div className="vg-summary-cards">
-            <span className="vg-stat-chip">
-              <b>{summary.stars_total}★+G</b> <span className="oss2-muted">({summary.visits_total}v)</span>
+            <span className="vg-stat-chip" title="Full 120-star route shown regardless of current 3D stage">
+              <b>All {summary.visits_total}v</b> <span className="oss2-muted">({summary.stars_total}★+G)</span>
             </span>
             <span className="vg-stat-chip tone-rng" title={`Needle: ${summary.rng_needle}, Tight: ${summary.rng_tight}, Wide: ${summary.rng_wide}`}>
-              🔴 <b>{summary.rng_gates}</b> RNG <span className="oss2-muted">({summary.rng_needle} needle)</span>
+              🔴 <b>{summary.rng_gates}</b> RNG
             </span>
             <span className="vg-stat-chip tone-gt1">
               🟠 <b>{summary.gt1_fragile}</b> GT-1
@@ -672,15 +797,24 @@ export default function RouteGatesPanel({
               🟣 <b>{summary.gt64_locked}</b> GT-64
             </span>
             <span className="vg-stat-chip tone-inv">
-              🟢 <b>{summary.invariant_visits}</b> Invariant <span className="oss2-muted">({summary.invariant_stars}★)</span>
+              🟢 <b>{summary.invariant_visits}</b> Inv
             </span>
             {summary.zero_gt_tail && (
               <button
                 className="vg-stat-chip tone-tail clickable"
                 onClick={jumpToZeroGtTail}
-                title={`Click to jump to Zero-GT-Gate Endgame Tail starting at ${summary.zero_gt_tail.start_visit_name} (f${formatNum(summary.zero_gt_tail.start_frame)} → f${formatNum(summary.zero_gt_tail.end_frame)})`}
+                title={`Jump to Zero-GT-Gate Endgame Tail starting at ${summary.zero_gt_tail.start_visit_name} (f${formatNum(summary.zero_gt_tail.start_frame)} → f${formatNum(summary.zero_gt_tail.end_frame)})`}
               >
-                ✨ Zero-GT Tail: after {summary.zero_gt_tail.after_visit_name} · {summary.zero_gt_tail.stars_count}★ ({formatNum(summary.zero_gt_tail.frames)}f)
+                ✨ 0-GT Tail ({summary.zero_gt_tail.stars_count}★)
+              </button>
+            )}
+            {currentVisit && romMode !== 'compare' && (
+              <button
+                className="vg-stat-chip clickable"
+                onClick={scrollToCurrentVisit}
+                title={`Scroll list to currently active 3D visit (${currentVisit.name})`}
+              >
+                🎯 {currentVisit.name}
               </button>
             )}
           </div>
@@ -709,7 +843,7 @@ export default function RouteGatesPanel({
               onChange={(e) => setCollapseInvariant(e.target.checked)}
               data-testid="gates-collapse-invariant"
             />
-            Collapse invariant stars
+            Collapse invariant
           </label>
           <input
             className="oss2-input vg-search"
@@ -722,8 +856,8 @@ export default function RouteGatesPanel({
         </div>
       </div>
 
-      {/* Scrollable Table Body */}
-      <div className="vg-table-scroll">
+      {/* Full Route List (All 106 Chronological Visits Regardless of Active 3D Stage!) */}
+      <div className="vg-table-scroll" ref={scrollRef}>
         {romMode === 'compare' ? (
           groupedCompare.length === 0 ? (
             <div className="vg-empty">No stars match the current filter.</div>
@@ -739,11 +873,11 @@ export default function RouteGatesPanel({
                     data-testid="gates-inv-group"
                     onClick={() => toggleGroup(entry.id)}
                   >
-                    <span>
-                      {isOpen ? '▾' : '▸'} <b>{entry.items.length} invariant stars</b> ({entry.first.course_star} → {entry.last.course_star}) · 0 RNG / 0 GT gates
+                    <span className="vg-inv-group-label">
+                      {isOpen ? '▾' : '▸'} <b>{entry.items.length} invariant stars</b> ({entry.first.course_star} → {entry.last.course_star})
                     </span>
-                    <span className="oss2-mono">
-                      <span className={deltaToneClass(sumDelta)}>{formatDelta(sumDelta)}</span> · {isOpen ? 'Collapse' : 'Expand'}
+                    <span className="oss2-mono vg-inv-group-meta">
+                      <span className={deltaToneClass(sumDelta)}>{formatDelta(sumDelta)}</span> · {isOpen ? 'Hide' : 'Expand'}
                     </span>
                   </button>
                   {isOpen && entry.items.map((it) => renderCompareRow(it))}
@@ -766,11 +900,11 @@ export default function RouteGatesPanel({
                   data-testid="gates-inv-group"
                   onClick={() => toggleGroup(entry.id)}
                 >
-                  <span>
-                    {isOpen ? '▾' : '▸'} <b>{starCnt} invariant stars</b> ({entry.first.name} → {entry.last.name}) · 0 RNG / 0 GT gates
+                  <span className="vg-inv-group-label">
+                    {isOpen ? '▾' : '▸'} <b>{starCnt} invariant stars</b> ({entry.first.name} → {entry.last.name})
                   </span>
-                  <span className="oss2-mono">
-                    <span className={deltaToneClass(sumDelta)}>{formatDelta(sumDelta)}</span> · {isOpen ? 'Collapse' : 'Expand'}
+                  <span className="oss2-mono vg-inv-group-meta">
+                    <span className={deltaToneClass(sumDelta)}>{formatDelta(sumDelta)}</span> · {isOpen ? 'Hide' : 'Expand'}
                   </span>
                 </button>
                 {isOpen && entry.items.map((it) => renderVisitRow(it))}

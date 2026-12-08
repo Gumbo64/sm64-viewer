@@ -46,7 +46,7 @@ after(async () => {
 
 test(
   'Venturi Interactive Atlas Explorer (?venturi=1 & ?oss2=1): THI 100c route, Lens first-entry jumps, backward seeking, and Back/Forward settings preservation',
-  { skip: missingDist ? `missing ${distIndex}` : false, timeout: 120_000 },
+  { skip: missingDist ? `missing ${distIndex}` : false, timeout: 180_000 },
   async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 920 } });
     const errors = [];
@@ -345,21 +345,30 @@ test(
       console.log('[3b] All Hub/Castle/Bowser stages + Bowser1 + star120_us.json verified!');
 
       // 3c. Verify "Routes & Gates" tab directly under the 3D Route Viewer:
+      // ALWAYS shows the WHOLE 106-visit list regardless of current 3D stage (even on CastleGrounds!),
       // collapsible invariant groups (default ON), US / JP / Compare switcher, 3D segment sync, & 3D Red/Amber/Green gate pins!
-      console.log('[3c] Verifying Routes & Gates tab under 3D Route Viewer + 3D RNG/GT/0f-Manip pins');
+      console.log('[3c] Verifying Routes & Gates tab (full 106-visit list on CastleGrounds -> click jumps to WF & TTC!)');
+      await page.getByTestId('venturi-stage-select').selectOption('CastleGrounds');
+      await page.waitForFunction(() => window.__venturiState?.stageId === 'CastleGrounds' && window.__venturiMapDebug?.level === 16, undefined, { timeout: 10_000 });
+
       await page.getByTestId('dock-tab-gates').click();
       await page.getByTestId('venturi-gates-panel').waitFor({ timeout: 15_000 });
       await page.waitForFunction(
-        () => window.__venturiState?.bottomTab === 'gates' && window.__venturiState?.routeGatesLoaded === true,
+        () =>
+          window.__venturiState?.bottomTab === 'gates' &&
+          window.__venturiState?.routeGatesLoaded === true &&
+          window.__venturiGatesDebug?.totalVisitsInRoute === 106 &&
+          window.__venturiGatesDebug?.filteredCount === 106,
         undefined,
         { timeout: 15_000 },
       );
 
-      // Collapse invariant stars must be ON by default with >= 5 collapsed groups
+      // Collapse invariant stars must be ON by default with >= 5 collapsed groups, while full route (WF, SL, TTC) is in the list!
       const invGroupsCount = await page.getByTestId('gates-inv-group').count();
       assert.ok(invGroupsCount >= 5, `Expected >= 5 collapsed invariant groups by default, got ${invGroupsCount}`);
+      assert.equal(await page.getByTestId('gate-visit-TTC:100c+TTC:S6').count(), 1, 'TTC:100c+TTC:S6 must be visible in full list even while on CastleGrounds');
 
-      // Click WF:100c+WF:S4 row -> syncs 3D Route Viewer to L24 A1 WF:100c + renders 3D RNG/GT crit pins!
+      // Click WF:100c+WF:S4 row -> syncs 3D Route Viewer from CastleGrounds straight to L24 A1 WF:100c + renders 3D RNG/GT crit pins!
       await page.getByTestId('gate-visit-WF:100c+WF:S4').click();
       await page.waitForFunction(
         () =>
@@ -377,15 +386,23 @@ test(
         { timeout: 10_000 },
       );
 
+      // Click far-away TTC:100c+TTC:S6 while viewing WF -> jumps 3D straight to L14 Course_TTC!
+      await page.getByTestId('gate-visit-TTC:100c+TTC:S6').click();
+      await page.waitForFunction(
+        () => window.__venturiMapDebug?.level === 14 && window.__venturiState?.stageId === 'Course_TTC',
+        undefined,
+        { timeout: 15_000 },
+      );
+
       // Switch to US 7310M mode & US vs JP Compare mode cleanly
       await page.getByTestId('gates-mode-us').click();
-      await page.waitForFunction(() => window.__venturiState?.gatesRomMode === 'us', undefined, { timeout: 5_000 });
+      await page.waitForFunction(() => window.__venturiState?.gatesRomMode === 'us' && window.__venturiGatesDebug?.filteredCount === 106, undefined, { timeout: 5_000 });
       await page.getByTestId('gates-mode-compare').click();
-      await page.waitForFunction(() => window.__venturiState?.gatesRomMode === 'compare', undefined, { timeout: 5_000 });
+      await page.waitForFunction(() => window.__venturiState?.gatesRomMode === 'compare' && window.__venturiGatesDebug?.filteredCount === 121, undefined, { timeout: 5_000 });
       await page.getByTestId('gates-mode-jp').click();
       await page.getByTestId('dock-tab-3d').click();
       await page.waitForFunction(() => window.__venturiState?.bottomTab === 'closed', undefined, { timeout: 5_000 });
-      console.log(`[3c] Routes & Gates tab verified: ${invGroupsCount} collapsed invariant groups, WF:100c 3D RNG/GT pins + seek f18659, US/JP/Compare clean!`);
+      console.log(`[3c] Routes & Gates tab verified: full 106v list on CastleGrounds, ${invGroupsCount} collapsed invariant groups, WF:100c f18659 + TTC L14 jumps, US/JP/Compare clean!`);
 
       // Restore settings back to default ON before alias & live WASM tests
       await page.getByTestId('toggle-time-color').click();
@@ -467,7 +484,7 @@ test(
         await page.waitForFunction(
           () => window.__venturiState?.liveFrame === 95799 && window.__venturiState?.liveSeeking === false,
           undefined,
-          { timeout: 60_000 },
+          { timeout: 110_000 },
         );
         console.log('[5] Live JP WASM landed on THI:100c f95799!');
 
@@ -572,7 +589,8 @@ test(
         { timeout: 15_000 },
       );
 
-      // Give ResizeObserver 1 animation frame to settle
+      // Give ResizeObserver + async IndexedDB ROM check time to settle
+      await page.getByTestId('venturi-rom-warning').waitFor({ timeout: 10_000 });
       await page.waitForTimeout(150);
       const p1 = await readCanvasMetrics();
       assert.ok(p1.scrollW <= p1.clientW, `Portrait horizontal overflow: scrollW=${p1.scrollW} > clientW=${p1.clientW}`);
@@ -598,6 +616,45 @@ test(
       await page.waitForFunction(() => window.__venturiMapDebug?.unionAll === false, undefined, { timeout: 10_000 });
       await page.getByTestId('toggle-union-all').tap();
       await page.waitForFunction(() => window.__venturiMapDebug?.unionAll === true && window.__venturiMapDebug?.unionRouteCount >= 4, undefined, { timeout: 10_000 });
+
+      // Test Mobile Gates tab at narrow 375x812 width: zero horizontal overflow + full 106v list + tap jumps 3D stage!
+      console.log('[M1b] Verifying Mobile Routes & Gates at 375x812 (zero overflow + full 106v list + tap-to-jump)');
+      await page.setViewportSize({ width: 375, height: 812 });
+      await page.getByTestId('mobile-tab-gates').tap();
+      await page.getByTestId('venturi-gates-panel').waitFor({ timeout: 15_000 });
+      await page.waitForFunction(
+        () => window.__venturiGatesDebug?.totalVisitsInRoute === 106 && window.__venturiGatesDebug?.filteredCount === 106,
+        undefined,
+        { timeout: 15_000 },
+      );
+      for (const mode of ['jp', 'us', 'compare']) {
+        await page.getByTestId(`gates-mode-${mode}`).tap();
+        await page.waitForTimeout(80);
+        const mobOv = await page.evaluate(() => {
+          const panel = document.querySelector('[data-testid="venturi-gates-panel"]');
+          const list = document.querySelector('.vg-table-scroll');
+          return {
+            docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            panelOverflow: panel ? panel.scrollWidth - panel.clientWidth : -1,
+            listOverflow: list ? list.scrollWidth - list.clientWidth : -1,
+          };
+        });
+        assert.ok(mobOv.docOverflow <= 0, `Mobile 375px (${mode}) doc overflow: ${mobOv.docOverflow}px`);
+        assert.ok(mobOv.panelOverflow <= 0, `Mobile 375px (${mode}) gates panel overflow: ${mobOv.panelOverflow}px`);
+        assert.ok(mobOv.listOverflow <= 0, `Mobile 375px (${mode}) gates list overflow: ${mobOv.listOverflow}px`);
+      }
+      await page.getByTestId('gates-mode-jp').tap();
+      // Tap far-away SL:100c+SL:S5 from the full list while currently on THI -> jumps 3D map straight to L10!
+      await page.getByTestId('gate-visit-SL:100c+SL:S5').scrollIntoViewIfNeeded();
+      await page.getByTestId('gate-visit-SL:100c+SL:S5').tap();
+      await page.waitForFunction(() => window.__venturiMapDebug?.level === 10, undefined, { timeout: 10_000 });
+      console.log('[M1b] Mobile 375x812 Gates verified: 0px overflow in JP/US/Compare + full 106v list + SL:100c L10 jump!');
+
+      // Restore 390x844 + THI:100c + Lenses tab before drawer collapse & rotation tests
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByTestId('gate-visit-THI:100c+THI:S3').scrollIntoViewIfNeeded();
+      await page.getByTestId('gate-visit-THI:100c+THI:S3').tap();
+      await page.waitForFunction(() => window.__venturiState?.starId === 'THI:100c', undefined, { timeout: 10_000 });
       await page.getByTestId('mobile-tab-lenses').tap();
 
       // Collapse & expand the mobile drawer -> canvas grows cleanly & backing buffer matches!

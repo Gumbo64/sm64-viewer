@@ -1295,6 +1295,17 @@
   border-top: 1px solid #25334d;
 }
 
+.venturi-mobile-layout.portrait .venturi-mobile-drawer.is-gates {
+  flex: 0 0 54%;
+  max-height: 56%;
+}
+
+.venturi-mobile-drawer-body.is-gates {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
 .venturi-mobile-layout.landscape .venturi-mobile-drawer {
   flex: 0 0 clamp(240px, 35vw, 310px);
   width: clamp(240px, 35vw, 310px);
@@ -2418,4 +2429,216 @@
 
 .vg-err {
   color: #fca5a5;
+}
+
+.vg-badge.gate-cur {
+  background: rgba(56, 189, 248, 0.25);
+  border-color: #38bdf8;
+  color: #e0f2fe;
+  font-size: 9px;
+}
+
+/* --- Mobile / Compact Routes & Gates Card Layout (Zero Horizontal Overflow at 375px+) --- */
+.vg-shell.is-compact {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: hidden;
+}
+
+.vg-shell.is-compact .vg-toolbar {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 6px 8px;
+}
+
+.vg-shell.is-compact .vg-mode-switch {
+  display: flex;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.vg-shell.is-compact .vg-mode-switch .oss2-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: center;
+  justify-content: center;
+  padding: 5px 4px !important;
+  font-size: 11px !important;
+}
+
+.vg-shell.is-compact .vg-summary-cards {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+  max-width: 100%;
+}
+
+.vg-shell.is-compact .vg-controls {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 5px 8px;
+}
+
+.vg-shell.is-compact .vg-filter-chips {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+  max-width: 100%;
+}
+
+.vg-shell.is-compact .vg-filter-chips .oss2-filter-chip {
+  flex-shrink: 0;
+  min-height: 28px;
+}
+
+.vg-shell.is-compact .vg-controls-right {
+  width: 100%;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.vg-shell.is-compact .vg-search {
+  flex: 1 1 120px;
+  min-width: 0;
+  width: auto;
+  max-width: 100%;
+  min-height: 30px;
+}
+
+.vg-shell.is-compact .vg-table-scroll {
+  padding: 5px 6px 10px;
+  gap: 5px;
+  overflow-x: hidden;
+}
+
+.vg-card-mobile {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.vg-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.vg-card-dur {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.vg-card-mid {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.vg-card-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: #94a3b8;
+  flex-wrap: wrap;
+}
+
+.vg-card-bot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 2px;
+}
+
+.vg-card-cmp-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.vg-shell.is-compact .vg-pin-btn {
+  min-height: 32px;
+  padding: 3px 8px;
+  font-size: 10.5px;
+}
+
+.vg-shell.is-compact .vg-inv-group-btn {
+  min-height: 38px;
+  padding: 6px 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.vg-inv-group-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.vg-inv-group-meta {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.vg-shell.is-compact .vg-detail {
+  padding: 7px 8px;
+}
+
+.vg-shell.is-compact .vg-detail-grid {
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+
+.vg-shell.is-compact .vg-spot-chip {
+  white-space: normal;
+  text-align: left;
+  line-height: 1.3;
+  min-height: 34px;
+  padding: 4px 8px;
+  max-width: 100%;
+  word-break: break-word;
+}
+
+.vg-shell.is-compact .vg-detail-actions .oss2-btn {
+  min-height: 34px;
+  padding: 5px 10px;
+}
+
+@media (max-width: 768px) {
+  .vg-row,
+  .vg-row-cmp {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+
+  .vg-spot-chip {
+    white-space: normal;
+    word-break: break-word;
+    max-width: 100%;
+  }
 }
