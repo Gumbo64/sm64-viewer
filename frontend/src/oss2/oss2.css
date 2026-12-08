@@ -4,7 +4,14 @@
   display: flex;
   flex-direction: column;
   height: 100vh;
-  width: 100vw;
+  height: 100dvh;
+  width: 100%;
+  max-width: 100vw;
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
   background: #0a0d14;
   color: #e4e8f2;
   overflow: hidden;
@@ -475,6 +482,16 @@
 .oss2-canvas-host {
   width: 100%;
   height: 100%;
+  position: relative;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.oss2-canvas-host canvas {
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+  touch-action: none;
 }
 
 .oss2-nogl {
@@ -647,6 +664,12 @@
   background: #101522;
   border-bottom: 1px solid #1f283b;
   flex-wrap: wrap;
+}
+
+.oss2-explorer-search {
+  width: 220px;
+  min-width: 140px;
+  flex-shrink: 0;
 }
 
 .oss2-filter-chip {
@@ -1196,4 +1219,359 @@
 .venturi-live-norom {
   padding: 12px;
   font-size: 11.5px;
+}
+
+/* --- Venturi Mobile Portrait & Mobile Landscape Responsive Layouts --- */
+
+.venturi-mobile-star-chip {
+  font-size: 11px;
+  font-weight: 700;
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 999px;
+  padding: 2px 7px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 115px;
+}
+
+.venturi-mobile-layout {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  width: 100%;
+  display: flex;
+  overflow: hidden;
+}
+
+.venturi-mobile-layout.portrait {
+  flex-direction: column;
+}
+
+.venturi-mobile-layout.landscape {
+  flex-direction: row;
+}
+
+.venturi-mobile-stage {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
+
+.venturi-mobile-stage > .oss2-viewport {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+}
+
+.venturi-mobile-drawer {
+  background: #0f1420;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  z-index: 18;
+}
+
+.venturi-mobile-layout.portrait .venturi-mobile-drawer {
+  flex: 0 0 40%;
+  max-height: 44%;
+  width: 100%;
+  border-top: 1px solid #25334d;
+}
+
+.venturi-mobile-layout.landscape .venturi-mobile-drawer {
+  flex: 0 0 clamp(240px, 35vw, 310px);
+  width: clamp(240px, 35vw, 310px);
+  height: 100%;
+  border-left: 1px solid #25334d;
+}
+
+.venturi-mobile-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 4px 6px;
+  background: #0b101b;
+  border-bottom: 1px solid #1f2b42;
+  flex-shrink: 0;
+}
+
+.venturi-mobile-tab {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 4px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.venturi-mobile-tab.active {
+  background: rgba(37, 99, 235, 0.25);
+  border-color: rgba(96, 165, 250, 0.6);
+  color: #f8fafc;
+}
+
+.venturi-mobile-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.venturi-mobile-list {
+  max-height: none;
+}
+
+.venturi-mobile-list .oss2-facet-row {
+  min-height: 36px;
+  padding: 6px 8px;
+}
+
+.venturi-mobile-live-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.venturi-mobile-live-wrap .venturi-live-dock {
+  width: 100%;
+  max-width: 100%;
+  align-self: stretch;
+}
+
+.venturi-mobile-live-wrap .venturi-live-iframe {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  max-height: 240px;
+}
+
+/* Mobile Portrait Topbar & Timeline */
+.mode-mobile-portrait .oss2-topbar {
+  height: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  gap: 6px;
+  overflow-x: hidden;
+}
+
+.mode-mobile-portrait .oss2-brand h1 {
+  font-size: 13px;
+}
+
+.mode-mobile-portrait .oss2-tab {
+  padding: 4px 9px !important;
+  font-size: 11px !important;
+}
+
+.mode-mobile-portrait .oss2-btn {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+.mode-mobile-portrait .oss2-hud-top {
+  top: 6px;
+  left: 6px;
+  right: 6px;
+  gap: 4px;
+}
+
+.mode-mobile-portrait .oss2-hud-chip {
+  padding: 4px 7px;
+  gap: 5px;
+  font-size: 10.5px;
+  max-width: calc(100% - 80px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mode-mobile-portrait .oss2-hud-tools {
+  max-width: none;
+  flex-shrink: 0;
+}
+
+.venturi-timeline-overlay.is-mobile {
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  gap: 4px;
+}
+
+.venturi-timeline-overlay.is-mobile .venturi-timeline-card {
+  padding: 6px 8px;
+  gap: 4px;
+}
+
+/* Touch-friendly >= 40px scrubber target on mobile portrait */
+.mode-mobile-portrait .venturi-scrubber-track {
+  height: 40px;
+  touch-action: none;
+}
+
+.mode-mobile-portrait .venturi-scrubber-gradient {
+  top: 16px;
+  height: 7px;
+}
+
+.mode-mobile-portrait .venturi-scrubber-tick {
+  top: 10px;
+  width: 7px;
+  height: 19px;
+}
+
+.mode-mobile-portrait .venturi-scrubber-thumb {
+  top: 6px;
+  width: 14px;
+  height: 27px;
+}
+
+.mode-mobile-portrait .venturi-legend-swatch {
+  width: 56px;
+}
+
+/* Mobile Landscape (e.g. 844x390): ultra-slim <= 40px topbar + side-by-side compact layout */
+.mode-mobile-landscape .oss2-topbar {
+  height: 38px;
+  min-height: 38px;
+  padding: 0 8px;
+  gap: 6px;
+  overflow-x: hidden;
+}
+
+.mode-mobile-landscape .oss2-brand h1 {
+  font-size: 12.5px;
+}
+
+.mode-mobile-landscape .oss2-tab {
+  padding: 3px 8px !important;
+  font-size: 11px !important;
+}
+
+.mode-mobile-landscape .oss2-btn {
+  padding: 3px 7px;
+  font-size: 10.5px;
+}
+
+.mode-mobile-landscape .oss2-hud-top {
+  top: 5px;
+  left: 6px;
+  right: 6px;
+  gap: 4px;
+}
+
+.mode-mobile-landscape .oss2-hud-chip {
+  padding: 3px 7px;
+  gap: 4px;
+  font-size: 10px;
+  max-width: calc(100% - 92px);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.mode-mobile-landscape .oss2-hud-tools {
+  max-width: none;
+  flex-shrink: 0;
+}
+
+.venturi-timeline-overlay.is-landscape {
+  left: 6px;
+  right: 6px;
+  bottom: 5px;
+}
+
+.venturi-timeline-overlay.is-landscape .venturi-timeline-card {
+  padding: 4px 7px;
+  gap: 3px;
+}
+
+.venturi-timeline-overlay.is-landscape .venturi-scrubber-track {
+  height: 28px;
+  touch-action: none;
+}
+
+.venturi-timeline-overlay.is-landscape .venturi-scrubber-gradient {
+  top: 11px;
+  height: 5px;
+}
+
+.venturi-timeline-overlay.is-landscape .venturi-scrubber-tick {
+  top: 7px;
+  height: 13px;
+}
+
+.venturi-timeline-overlay.is-landscape .venturi-scrubber-thumb {
+  top: 4px;
+  width: 12px;
+  height: 19px;
+}
+
+.mode-mobile-landscape .venturi-mobile-tabs {
+  padding: 3px 4px;
+}
+
+.mode-mobile-landscape .venturi-mobile-tab {
+  min-height: 28px;
+  font-size: 10.5px;
+}
+
+.mode-mobile-landscape .venturi-mobile-live-wrap .venturi-live-iframe {
+  max-height: 165px;
+}
+
+/* Atlas Graph (Page 2) Mobile Touch & Responsive Toolbar/Inspector */
+.oss2-graph-canvas {
+  touch-action: none;
+}
+
+.mode-mobile-portrait .oss2-explorer-toolbar,
+.mode-mobile-landscape .oss2-explorer-toolbar {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 6px 8px;
+  gap: 6px;
+}
+
+.mode-mobile-portrait .oss2-explorer-search,
+.mode-mobile-landscape .oss2-explorer-search {
+  width: 145px;
+  min-width: 120px;
+}
+
+.mode-mobile-portrait .oss2-explorer-body {
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr 44%;
+}
+
+.mode-mobile-portrait .oss2-explorer-body.no-side {
+  grid-template-rows: 1fr;
+}
+
+.mode-mobile-landscape .oss2-explorer-body {
+  grid-template-columns: 1fr clamp(240px, 36vw, 310px);
+}
+
+.mode-mobile-landscape .oss2-explorer-body.no-side {
+  grid-template-columns: 1fr;
 }

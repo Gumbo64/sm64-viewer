@@ -245,6 +245,7 @@ export default function Oss2Map3D({
   activeSample = null,
   onJumpLens = null,
   routeOverlay = null,
+  isMobile = false,
 }) {
   const hostRef = useRef(null);
   const threeRef = useRef(null);
@@ -297,7 +298,10 @@ export default function Oss2Map3D({
       renderer = { domElement: document.createElement('canvas'), setSize() {}, setPixelRatio() {}, render() {}, dispose() {} };
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(el.clientWidth, el.clientHeight);
+    renderer.setSize(Math.max(1, el.clientWidth), Math.max(1, el.clientHeight), false);
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.display = 'block';
     el.innerHTML = '';
     el.appendChild(renderer.domElement);
 
@@ -305,8 +309,10 @@ export default function Oss2Map3D({
     controls.enableDamping = true;
     // Match the other SM64 3D views (tree, scattershot, routes, agent routes):
     // left drag pans in the screen plane, middle drag pans across the ground,
-    // right drag orbits, wheel zooms; a left click without dragging selects.
+    // right drag orbits, wheel zooms; on touchscreens 1-finger orbits & 2-finger pinch/pans.
     controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
+    controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+    renderer.domElement.style.touchAction = 'none';
     const onDownCapture = (e) => {
       controls.screenSpacePanning = e.button === 0;
     };
@@ -548,16 +554,27 @@ export default function Oss2Map3D({
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('pointerleave', onPointerLeave);
 
-    const ro = new ResizeObserver(() => {
-      const w = el.clientWidth;
-      const h = Math.max(1, el.clientHeight);
+    let orientRaf = 0;
+    const syncSize = () => {
+      const w = Math.max(1, Math.round(el.clientWidth));
+      const h = Math.max(1, Math.round(el.clientHeight));
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      renderer.setPixelRatio(dpr);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      renderer.setSize(w, h, false);
       for (const m of state.lineMats) m.resolution.set(w, h);
       for (const m of state.routeLineMats) m.resolution.set(w, h);
-    });
+    };
+    const onOrientationOrResize = () => {
+      syncSize();
+      cancelAnimationFrame(orientRaf);
+      orientRaf = requestAnimationFrame(syncSize);
+    };
+    const ro = new ResizeObserver(syncSize);
     ro.observe(el);
+    window.addEventListener('resize', onOrientationOrResize);
+    window.addEventListener('orientationchange', onOrientationOrResize);
 
     let raf = 0;
     const clock = new THREE.Clock();
@@ -575,7 +592,10 @@ export default function Oss2Map3D({
 
     return () => {
       cancelAnimationFrame(raf);
+      cancelAnimationFrame(orientRaf);
       ro.disconnect();
+      window.removeEventListener('resize', onOrientationOrResize);
+      window.removeEventListener('orientationchange', onOrientationOrResize);
       renderer.domElement.removeEventListener('pointerdown', onDownCapture, true);
       renderer.domElement.removeEventListener('mousedown', noAutoscroll);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
@@ -1399,21 +1419,23 @@ export default function Oss2Map3D({
 
       {routeOverlay}
 
-      <div className="oss2-hud-bottom">
-        <div className="oss2-hud-chip">
-          <span className="oss2-swatch" style={{ background: '#34d399' }} /> Lens
-          <span className="oss2-swatch" style={{ background: '#22d3ee' }} /> RngLens
-          <span className="oss2-swatch" style={{ background: '#fbbf24' }} /> Side
-          <span className="oss2-swatch" style={{ background: '#fb7185' }} /> Quest/Boss
-          <span className="oss2-swatch" style={{ background: '#facc15' }} /> StarCollect
-          <span className="oss2-swatch" style={{ background: '#38bdf8' }} /> Stage Grid
+      {!isMobile && (
+        <div className="oss2-hud-bottom">
+          <div className="oss2-hud-chip">
+            <span className="oss2-swatch" style={{ background: '#34d399' }} /> Lens
+            <span className="oss2-swatch" style={{ background: '#22d3ee' }} /> RngLens
+            <span className="oss2-swatch" style={{ background: '#fbbf24' }} /> Side
+            <span className="oss2-swatch" style={{ background: '#fb7185' }} /> Quest/Boss
+            <span className="oss2-swatch" style={{ background: '#facc15' }} /> StarCollect
+            <span className="oss2-swatch" style={{ background: '#38bdf8' }} /> Stage Grid
+          </div>
+          <div className="oss2-hud-chip oss2-hud-hint">
+            <span className="oss2-muted">
+              left drag pan · middle drag ground pan · right drag orbit · wheel zoom · click Lens/beacon to jump
+            </span>
+          </div>
         </div>
-        <div className="oss2-hud-chip oss2-hud-hint">
-          <span className="oss2-muted">
-            left drag pan · middle drag ground pan · right drag orbit · wheel zoom · click Lens/beacon to jump
-          </span>
-        </div>
-      </div>
+      )}
 
       {hoverInfo && (
         <div

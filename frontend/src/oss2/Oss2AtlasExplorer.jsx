@@ -175,6 +175,8 @@ export default function Oss2AtlasExplorer({
   const [search, setSearch] = useState('');
   const [filterMode, setFilterMode] = useState('all'); // all | Stage | Lens | Side | Quest | Modal | red_coins | active
   const [cam, setCam] = useState({ x: 36, y: 36, s: 0.72 });
+  const camRef = useRef(cam);
+  camRef.current = cam;
   const [dragging, setDragging] = useState(false);
   const dragStartRef = useRef(null);
 
@@ -241,7 +243,7 @@ export default function Oss2AtlasExplorer({
 
   const expandAll = () => setCollapsedIds(new Set());
 
-  // Non-passive native wheel listener so zooming never triggers browser scroll warnings.
+  // Non-passive native wheel + touch (1-finger pan, 2-finger pinch zoom) listeners
   useEffect(() => {
     const el = canvasRef.current;
     if (!el) return;
@@ -261,8 +263,74 @@ export default function Oss2AtlasExplorer({
         };
       });
     };
+
+    let touchState = null;
+    const touchDist = (t0, t1) => Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+    const onTouchStart = (ev) => {
+      if (ev.target.closest('.oss2-graph-controls')) return;
+      if (ev.touches.length === 1) {
+        if (ev.target.closest('button')) return;
+        const t = ev.touches[0];
+        const c = camRef.current;
+        touchState = { mode: 'pan', x: t.clientX, y: t.clientY, cx: c.x, cy: c.y, moved: false };
+      } else if (ev.touches.length === 2) {
+        ev.preventDefault();
+        const [a, b] = [ev.touches[0], ev.touches[1]];
+        const rect = el.getBoundingClientRect();
+        const c = camRef.current;
+        touchState = {
+          mode: 'pinch',
+          dist: Math.max(10, touchDist(a, b)),
+          midX: (a.clientX + b.clientX) * 0.5 - rect.left,
+          midY: (a.clientY + b.clientY) * 0.5 - rect.top,
+          cx: c.x,
+          cy: c.y,
+          cs: c.s,
+        };
+      }
+    };
+    const onTouchMove = (ev) => {
+      if (!touchState) return;
+      if (touchState.mode === 'pan' && ev.touches.length === 1) {
+        const t = ev.touches[0];
+        const dx = t.clientX - touchState.x;
+        const dy = t.clientY - touchState.y;
+        if (!touchState.moved && dx * dx + dy * dy < 16) return;
+        touchState.moved = true;
+        ev.preventDefault();
+        setCam((c) => ({ ...c, x: touchState.cx + dx, y: touchState.cy + dy }));
+      } else if (touchState.mode === 'pinch' && ev.touches.length === 2) {
+        ev.preventDefault();
+        const [a, b] = [ev.touches[0], ev.touches[1]];
+        const rect = el.getBoundingClientRect();
+        const nd = Math.max(10, touchDist(a, b));
+        const mx = (a.clientX + b.clientX) * 0.5 - rect.left;
+        const my = (a.clientY + b.clientY) * 0.5 - rect.top;
+        const ns = Math.max(0.14, Math.min(2.2, touchState.cs * (nd / touchState.dist)));
+        const ratio = ns / touchState.cs;
+        setCam({
+          x: mx - (touchState.midX - touchState.cx) * ratio,
+          y: my - (touchState.midY - touchState.cy) * ratio,
+          s: ns,
+        });
+      }
+    };
+    const onTouchEnd = () => {
+      touchState = null;
+    };
+
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
+    el.addEventListener('touchstart', onTouchStart, { passive: false });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd);
+    el.addEventListener('touchcancel', onTouchEnd);
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
   }, []);
 
   const onMouseDown = (ev) => {
@@ -311,8 +379,7 @@ export default function Oss2AtlasExplorer({
     <div className="oss2-explorer-shell">
       <div className="oss2-explorer-toolbar">
         <input
-          className="oss2-input"
-          style={{ width: 240 }}
+          className="oss2-input oss2-explorer-search"
           type="search"
           placeholder="Search Lenses, Stages, params…"
           value={search}

@@ -68,7 +68,30 @@ const DEFAULT_LIVE_PREFS = {
   liveSpeed: 1,
 };
 
+function getViewportMode() {
+  if (typeof window === 'undefined') return 'desktop';
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  if (w > 960 && h > 520) return 'desktop';
+  return w > h ? 'mobile-landscape' : 'mobile-portrait';
+}
+
 export default function Oss2View({ state, onState, onPlay, onBack }) {
+  const [viewportMode, setViewportMode] = useState(getViewportMode);
+  const isMobile = viewportMode !== 'desktop';
+  const isMobileLandscape = viewportMode === 'mobile-landscape';
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(true);
+  const [mobileTab, setMobileTab] = useState('lenses'); // 'lenses' | 'stars' | 'live' | 'details'
+
+  useEffect(() => {
+    const onResize = () => setViewportMode(getViewportMode());
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
+  }, []);
   const [page, setPage] = useState(state?.page === 'explorer' ? 'explorer' : 'live3d');
   const [runs, setRuns] = useState([]);
   const [atlases, setAtlases] = useState([]);
@@ -930,6 +953,9 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
       liveFrame: liveState?.frame ?? null,
       liveSeeking: liveState?.seeking ?? false,
       liveTrailSize: liveState?.trailSize ?? 0,
+      viewportMode,
+      mobileDrawerOpen,
+      mobileTab,
     };
   }, [
     selectedAtlasFile,
@@ -944,6 +970,9 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
     toggles,
     livePrefs,
     liveState,
+    viewportMode,
+    mobileDrawerOpen,
+    mobileTab,
   ]);
 
   const decodedCellKey = useMemo(() => {
@@ -976,10 +1005,19 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
     );
   }, [globalCfg?.stages]);
 
+  // Pointer-drag helper for touch-friendly timeline scrubbing
+  const scrubberDragRef = useRef(false);
+  const frameFromPointer = useCallback((el, clientX) => {
+    if (!selectedStar || !el) return null;
+    const rect = el.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    return Math.round(selectedStar.start_frame + ratio * (selectedStar.end_frame - selectedStar.start_frame));
+  }, [selectedStar]);
+
   // Build on-canvas Time-Color Legend + Interactive Frame Scrubber overlay for 3D viewport
   const routeOverlay = selectedStar && effectiveFrame != null ? (
-    <div className="venturi-timeline-overlay" data-testid="venturi-timeline">
-      {livePrefs.showLivePlayer && venturiData?.replay?.file && (
+    <div className={`venturi-timeline-overlay${isMobile ? ' is-mobile' : ''}${isMobileLandscape ? ' is-landscape' : ''}`} data-testid="venturi-timeline">
+      {!isMobile && livePrefs.showLivePlayer && venturiData?.replay?.file && (
         <VenturiLiveDock
           replayFile={venturiData.replay.file}
           version={venturiData.replay.version || 'jp'}
@@ -999,17 +1037,22 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
 
       <div className="venturi-timeline-card">
         <div className="venturi-tl-top">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
-            <b style={{ color: '#f8fafc', fontSize: 12 }}>{selectedStar.title}</b>
-            <span className="oss2-mono" style={{ fontSize: 11, color: hexForTime(activeSample?.t ?? 0), fontWeight: 700 }} data-testid="venturi-active-frame">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: isMobile ? 'nowrap' : 'wrap', minWidth: 0, overflow: 'hidden' }}>
+            <b style={{ color: '#f8fafc', fontSize: isMobile ? 11 : 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {isMobile ? selectedStar.id : selectedStar.title}
+            </b>
+            <span className="oss2-mono" style={{ fontSize: 11, color: hexForTime(activeSample?.t ?? 0), fontWeight: 700, flexShrink: 0 }} data-testid="venturi-active-frame">
               f{formatNum(effectiveFrame)}
             </span>
-            <span className="oss2-muted oss2-mono" style={{ fontSize: 10.5 }}>
-              ({formatClock(effectiveFrame)} · Δ+{effectiveFrame - selectedStar.start_frame}f)
-            </span>
-            {activeSample && (
+            {!isMobile && (
               <span className="oss2-muted oss2-mono" style={{ fontSize: 10.5 }}>
-                · L{activeSample.level} A{activeSample.area} · ★{activeSample.stars} · 🪙{activeSample.coins} · ({Math.round(activeSample.x)}, {Math.round(activeSample.y)}, {Math.round(activeSample.z)})
+                ({formatClock(effectiveFrame)} · Δ+{effectiveFrame - selectedStar.start_frame}f)
+              </span>
+            )}
+            {activeSample && !isMobileLandscape && (
+              <span className="oss2-muted oss2-mono" style={{ fontSize: 10.5, whiteSpace: 'nowrap' }}>
+                · L{activeSample.level} A{activeSample.area} · ★{activeSample.stars} · 🪙{activeSample.coins}
+                {!isMobile && ` · (${Math.round(activeSample.x)}, ${Math.round(activeSample.y)}, ${Math.round(activeSample.z)})`}
               </span>
             )}
           </div>
@@ -1017,54 +1060,60 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
             <button
               className="oss2-btn"
-              style={{ padding: '2px 7px', fontSize: 11 }}
+              style={{ padding: isMobile ? '4px 8px' : '2px 7px', fontSize: 11 }}
               onClick={() => handleStepLens(-1)}
               title="Skip backward to previous Lens first entry"
             >
-              ⏮ Lens
+              {isMobile ? '⏮' : '⏮ Lens'}
             </button>
-            <button
-              className="oss2-btn"
-              style={{ padding: '2px 7px', fontSize: 11 }}
-              onClick={() => handleSeekFrame(effectiveFrame - 10, { push: true })}
-              title="Seek backward 10 frames (uses savestates in Live SM64 mode)"
-            >
-              ◀ -10f
-            </button>
+            {!isMobile && (
+              <button
+                className="oss2-btn"
+                style={{ padding: '2px 7px', fontSize: 11 }}
+                onClick={() => handleSeekFrame(effectiveFrame - 10, { push: true })}
+                title="Seek backward 10 frames (uses savestates in Live SM64 mode)"
+              >
+                ◀ -10f
+              </button>
+            )}
             <button
               className={`oss2-btn${previewPlaying ? ' active' : ''}`}
-              style={{ padding: '2px 9px', fontSize: 11 }}
+              style={{ padding: isMobile ? '4px 10px' : '2px 9px', fontSize: 11 }}
               onClick={() => setPreviewPlaying((p) => !p)}
               title={previewPlaying ? 'Pause route playback' : 'Play route forward'}
             >
-              {previewPlaying ? '⏸ Pause' : '▶ Play'}
+              {previewPlaying ? (isMobile ? '⏸' : '⏸ Pause') : (isMobile ? '▶' : '▶ Play')}
             </button>
+            {!isMobile && (
+              <button
+                className="oss2-btn"
+                style={{ padding: '2px 7px', fontSize: 11 }}
+                onClick={() => handleSeekFrame(effectiveFrame + 10, { push: true })}
+                title="Step forward 10 frames"
+              >
+                +10f ▶
+              </button>
+            )}
             <button
               className="oss2-btn"
-              style={{ padding: '2px 7px', fontSize: 11 }}
-              onClick={() => handleSeekFrame(effectiveFrame + 10, { push: true })}
-              title="Step forward 10 frames"
-            >
-              +10f ▶
-            </button>
-            <button
-              className="oss2-btn"
-              style={{ padding: '2px 7px', fontSize: 11 }}
+              style={{ padding: isMobile ? '4px 8px' : '2px 7px', fontSize: 11 }}
               onClick={() => handleStepLens(1)}
               title="Skip forward to next Lens first entry"
             >
-              Lens ⏭
+              {isMobile ? '⏭' : 'Lens ⏭'}
             </button>
-            <button
-              className={`oss2-btn${livePrefs.showLivePlayer ? ' active' : ''}`}
-              style={{ padding: '2px 8px', fontSize: 11 }}
-              onClick={() => setLivePref('showLivePlayer', !livePrefs.showLivePlayer)}
-              title="Toggle live SM64 WASM replay dock with savestate backward seeking"
-              data-testid="venturi-live-toggle"
-            >
-              🎮 Live SM64
-            </button>
-            {onPlay && (
+            {!isMobile && (
+              <button
+                className={`oss2-btn${livePrefs.showLivePlayer ? ' active' : ''}`}
+                style={{ padding: '2px 8px', fontSize: 11 }}
+                onClick={() => setLivePref('showLivePlayer', !livePrefs.showLivePlayer)}
+                title="Toggle live SM64 WASM replay dock with savestate backward seeking"
+                data-testid="venturi-live-toggle"
+              >
+                🎮 Live SM64
+              </button>
+            )}
+            {!isMobile && onPlay && (
               <button
                 className="oss2-btn primary"
                 style={{ padding: '2px 8px', fontSize: 11 }}
@@ -1074,21 +1123,62 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                 ↗ Watch
               </button>
             )}
+            {isMobileLandscape && selectedStar.areas && selectedStar.areas.length > 1 && (
+              <div className="venturi-subareas" role="group" aria-label="Star subareas">
+                {selectedStar.areas.map(([lv, ar]) => {
+                  const isAct = levelArea?.level === lv && levelArea?.area === ar;
+                  return (
+                    <button
+                      key={`${lv}:${ar}`}
+                      className={`venturi-subarea-btn${isAct ? ' active' : ''}`}
+                      data-testid={`subarea-${lv}-${ar}`}
+                      onClick={() => handleSelectStarSubarea(lv, ar)}
+                    >
+                      A{ar}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Clickable Time-Colored Scrubber with Lens first-entry tick marks */}
+        {/* Clickable & Touch-Draggable Time-Colored Scrubber with Lens first-entry tick marks */}
         <div className="venturi-scrubber-wrap">
           <div
             className="venturi-scrubber-track"
             data-testid="venturi-scrubber"
-            onClick={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
-              const target = Math.round(selectedStar.start_frame + ratio * (selectedStar.end_frame - selectedStar.start_frame));
-              handleSeekFrame(target, { push: true, focus: false });
+            onPointerDown={(e) => {
+              if (e.target.closest('.venturi-scrubber-tick')) return;
+              scrubberDragRef.current = true;
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Synthetic test events may not have a pointerId.
+              }
+              const target = frameFromPointer(e.currentTarget, e.clientX);
+              if (target != null) handleSeekFrame(target, { push: false, focus: false });
             }}
-            title="Click anywhere on the timeline (before or after current frame) to seek cleanly"
+            onPointerMove={(e) => {
+              if (!scrubberDragRef.current) return;
+              const target = frameFromPointer(e.currentTarget, e.clientX);
+              if (target != null) handleSeekFrame(target, { push: false, focus: false });
+            }}
+            onPointerUp={(e) => {
+              if (!scrubberDragRef.current) return;
+              scrubberDragRef.current = false;
+              const target = frameFromPointer(e.currentTarget, e.clientX);
+              if (target != null) handleSeekFrame(target, { push: true, focus: false });
+            }}
+            onPointerCancel={() => {
+              scrubberDragRef.current = false;
+            }}
+            onClick={(e) => {
+              if (e.target.closest('.venturi-scrubber-tick')) return;
+              const target = frameFromPointer(e.currentTarget, e.clientX);
+              if (target != null) handleSeekFrame(target, { push: true, focus: false });
+            }}
+            title="Tap or drag anywhere on the timeline (before or after current frame) to seek cleanly"
           >
             <div
               className="venturi-scrubber-gradient"
@@ -1118,69 +1208,73 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
               }}
             />
           </div>
-          <input
-            type="range"
-            className="venturi-scrubber-range"
-            aria-label="Star route frame scrubber"
-            min={selectedStar.start_frame}
-            max={selectedStar.end_frame}
-            value={effectiveFrame}
-            onChange={(e) => handleSeekFrame(Number(e.target.value), { push: false })}
-            onMouseUp={(e) => handleSeekFrame(Number(e.currentTarget.value), { push: true })}
-            onTouchEnd={(e) => handleSeekFrame(Number(e.currentTarget.value), { push: true })}
-          />
+          {!isMobile && (
+            <input
+              type="range"
+              className="venturi-scrubber-range"
+              aria-label="Star route frame scrubber"
+              min={selectedStar.start_frame}
+              max={selectedStar.end_frame}
+              value={effectiveFrame}
+              onChange={(e) => handleSeekFrame(Number(e.target.value), { push: false })}
+              onMouseUp={(e) => handleSeekFrame(Number(e.currentTarget.value), { push: true })}
+              onTouchEnd={(e) => handleSeekFrame(Number(e.currentTarget.value), { push: true })}
+            />
+          )}
         </div>
 
         {/* Time-Color Legend + Subarea Pills */}
-        <div className="venturi-tl-bottom">
-          <div className="venturi-legend-bar">
-            <span className="oss2-mono" style={{ color: '#22d3ee' }}>f{formatNum(selectedStar.start_frame)}</span>
-            <span
-              className="venturi-legend-swatch"
-              style={{ background: toggles.timeColorRoute ? TIME_GRADIENT_CSS : '#22d3ee' }}
-            />
-            <span className="oss2-mono" style={{ color: '#ec4899' }}>f{formatNum(selectedStar.end_frame)}</span>
-            <span className="oss2-muted oss2-mono">
-              Δt {formatNum(selectedStar.duration)}f ({(selectedStar.duration / 30).toFixed(1)}s)
-            </span>
-          </div>
-
-          {selectedStar.areas && selectedStar.areas.length > 1 && (
-            <div className="venturi-subareas" role="group" aria-label="Star subareas">
-              <span className="oss2-muted" style={{ fontSize: 10.5 }}>Subareas:</span>
-              {selectedStar.areas.map(([lv, ar]) => {
-                const segCount = getSegmentsForArea(selectedStar, lv, ar).length;
-                const isAct = levelArea?.level === lv && levelArea?.area === ar;
-                return (
-                  <button
-                    key={`${lv}:${ar}`}
-                    className={`venturi-subarea-btn${isAct ? ' active' : ''}`}
-                    data-testid={`subarea-${lv}-${ar}`}
-                    onClick={() => handleSelectStarSubarea(lv, ar)}
-                  >
-                    L{lv} A{ar} ({segCount} seg{segCount === 1 ? '' : 's'})
-                  </button>
-                );
-              })}
+        {!isMobileLandscape && (
+          <div className="venturi-tl-bottom">
+            <div className="venturi-legend-bar">
+              <span className="oss2-mono" style={{ color: '#22d3ee' }}>f{formatNum(selectedStar.start_frame)}</span>
+              <span
+                className="venturi-legend-swatch"
+                style={{ background: toggles.timeColorRoute ? TIME_GRADIENT_CSS : '#22d3ee' }}
+              />
+              <span className="oss2-mono" style={{ color: '#ec4899' }}>f{formatNum(selectedStar.end_frame)}</span>
+              <span className="oss2-muted oss2-mono">
+                {isMobile ? `${(selectedStar.duration / 30).toFixed(1)}s` : `Δt ${formatNum(selectedStar.duration)}f (${(selectedStar.duration / 30).toFixed(1)}s)`}
+              </span>
             </div>
-          )}
-        </div>
+
+            {selectedStar.areas && selectedStar.areas.length > 1 && (
+              <div className="venturi-subareas" role="group" aria-label="Star subareas">
+                {!isMobile && <span className="oss2-muted" style={{ fontSize: 10.5 }}>Subareas:</span>}
+                {selectedStar.areas.map(([lv, ar]) => {
+                  const segCount = getSegmentsForArea(selectedStar, lv, ar).length;
+                  const isAct = levelArea?.level === lv && levelArea?.area === ar;
+                  return (
+                    <button
+                      key={`${lv}:${ar}`}
+                      className={`venturi-subarea-btn${isAct ? ' active' : ''}`}
+                      data-testid={`subarea-${lv}-${ar}`}
+                      onClick={() => handleSelectStarSubarea(lv, ar)}
+                    >
+                      L{lv} A{ar} ({segCount})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   ) : null;
 
   return (
-    <div className="oss2-shell">
-      {/* Shared Top Bar */}
+    <div className={`oss2-shell mode-${viewportMode}`}>
+      {/* Shared Top Bar (ultra-slim single row on mobile portrait & landscape!) */}
       <header className="oss2-topbar">
         {onBack && (
           <button className="oss2-btn" onClick={onBack} title="Return to SM64 Viewer Home">
-            ← Home
+            {isMobile ? '←' : '← Home'}
           </button>
         )}
         <div className="oss2-brand">
           <h1>Venturi</h1>
-          <span className="oss2-brand-tag">Atlas Explorer</span>
+          {!isMobile && <span className="oss2-brand-tag">Atlas Explorer</span>}
         </div>
 
         <div className="oss2-page-tabs" role="tablist" aria-label="Venturi View Mode">
@@ -1190,7 +1284,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
             className={`oss2-tab${page === 'live3d' ? ' active' : ''}`}
             onClick={() => handleSelectPage('live3d')}
           >
-            🌐 3D Route &amp; Lenses
+            {isMobile ? '3D' : '🌐 3D Route & Lenses'}
           </button>
           <button
             role="tab"
@@ -1198,97 +1292,123 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
             className={`oss2-tab${page === 'explorer' ? ' active' : ''}`}
             onClick={() => handleSelectPage('explorer')}
           >
-            🗺️ Atlas Graph
+            {isMobile ? 'Graph' : '🗺️ Atlas Graph'}
           </button>
         </div>
 
-        <select
-          ref={runPickerRef}
-          className="oss2-select"
-          value={selectedRun}
-          onChange={(e) => handleSelectRun(e.target.value)}
-          title="Select Best 120★ Run or an archived search run"
-        >
-          <option value="">
-            ★ Best 120★ Run ({venturiData?.replay ? `${formatNum(venturiData.replay.frames)}f JP` : '129,270f JP'})
-          </option>
-          {runs.map((r) => (
-            <option key={r.name} value={r.name}>
-              {r.live ? '● LIVE · ' : ''}
-              {r.name} ({formatNum(r.cells_count)} cells
-              {r.max_stars != null ? ` · ★${r.max_stars}` : ''}
-              {r.max_keys ? ` 🔑${r.max_keys}` : ''})
-            </option>
-          ))}
-        </select>
-
-        {!selectedRun && atlases.length > 0 && (
-          <select
-            className="oss2-select"
-            value={selectedAtlasFile}
-            onChange={(e) => handleSelectAtlas(e.target.value)}
-            title="Select Venturi Atlas JSON"
-            data-testid="venturi-atlas-select"
-          >
-            {atlases.map((a) => (
-              <option key={a.filename} value={a.filename}>
-                {a.featured ? '★ ' : ''}{a.name} ({a.filename}{a.stages_count != null ? ` · ${a.stages_count} stages / ${a.facets_count} Lenses` : ''})
+        {isMobile ? (
+          <>
+            {selectedStar && (
+              <span className="oss2-mono venturi-mobile-star-chip" title={selectedStar.title}>
+                {selectedStar.id}
+              </span>
+            )}
+            <div className="oss2-spacer" />
+            {page === 'live3d' && (
+              <button
+                className={`oss2-btn${mobileDrawerOpen ? ' active' : ''}`}
+                data-testid="mobile-drawer-toggle"
+                onClick={() => setMobileDrawerOpen((v) => !v)}
+                aria-expanded={mobileDrawerOpen}
+                title={mobileDrawerOpen ? 'Collapse panel for full-screen map' : 'Show Lenses & Stars panel'}
+              >
+                {mobileDrawerOpen
+                  ? (isMobileLandscape ? 'Hide ▸' : 'Map ▾')
+                  : (isMobileLandscape ? '◂ Panel' : 'Lenses ▴')}
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <select
+              ref={runPickerRef}
+              className="oss2-select"
+              value={selectedRun}
+              onChange={(e) => handleSelectRun(e.target.value)}
+              title="Select Best 120★ Run or an archived search run"
+            >
+              <option value="">
+                ★ Best 120★ Run ({venturiData?.replay ? `${formatNum(venturiData.replay.frames)}f JP` : '129,270f JP'})
               </option>
-            ))}
-          </select>
-        )}
+              {runs.map((r) => (
+                <option key={r.name} value={r.name}>
+                  {r.live ? '● LIVE · ' : ''}
+                  {r.name} ({formatNum(r.cells_count)} cells
+                  {r.max_stars != null ? ` · ★${r.max_stars}` : ''}
+                  {r.max_keys ? ` 🔑${r.max_keys}` : ''})
+                </option>
+              ))}
+            </select>
 
-        <span className={`oss2-live-badge ${isLive ? 'live' : selectedRun ? 'idle' : 'live'}`}>
-          {isLive && <span className="oss2-pulse-dot" />}
-          {isLive ? 'LIVE' : selectedRun ? 'ARCHIVE' : '120★ ROUTE'}
-        </span>
-        {staticSnapshot && (
-          <span
-            className="oss2-pill dim"
-            title="Bundled Frame-0 verified 120-star dataset & Venturi atlases."
-          >
-            📦 Frame-0 Verified
-          </span>
-        )}
+            {!selectedRun && atlases.length > 0 && (
+              <select
+                className="oss2-select"
+                value={selectedAtlasFile}
+                onChange={(e) => handleSelectAtlas(e.target.value)}
+                title="Select Venturi Atlas JSON"
+                data-testid="venturi-atlas-select"
+              >
+                {atlases.map((a) => (
+                  <option key={a.filename} value={a.filename}>
+                    {a.featured ? '★ ' : ''}{a.name} ({a.filename}{a.stages_count != null ? ` · ${a.stages_count} stages / ${a.facets_count} Lenses` : ''})
+                  </option>
+                ))}
+              </select>
+            )}
 
-        <div className="oss2-spacer" />
+            <span className={`oss2-live-badge ${isLive ? 'live' : selectedRun ? 'idle' : 'live'}`}>
+              {isLive && <span className="oss2-pulse-dot" />}
+              {isLive ? 'LIVE' : selectedRun ? 'ARCHIVE' : '120★ ROUTE'}
+            </span>
+            {staticSnapshot && (
+              <span
+                className="oss2-pill dim"
+                title="Bundled Frame-0 verified 120-star dataset & Venturi atlases."
+              >
+                📦 Frame-0 Verified
+              </span>
+            )}
 
-        {telemetry ? (
-          <span className="oss2-muted oss2-mono" style={{ whiteSpace: 'nowrap', fontSize: 11 }}>
-            {formatNum(telemetry.total_cells)} buckets · ★{telemetry.max_stars} · 🔑{telemetry.max_keys} · best f{telemetry.best_frames}
-          </span>
-        ) : venturiData?.replay ? (
-          <span className="oss2-muted oss2-mono" style={{ whiteSpace: 'nowrap', fontSize: 11 }}>
-            120★ + Grand · {formatNum(venturiData.replay.frames)}f · {Object.keys(venturiData.lens_hits || {}).length} Lenses hit
-          </span>
-        ) : null}
+            <div className="oss2-spacer" />
 
-        {!staticSnapshot && selectedRun && (
-          <button
-            className={`oss2-btn${autoRefresh ? ' active' : ''}`}
-            onClick={() => {
-              setAutoPausedNote(null);
-              setAutoRefresh((v) => !v);
-            }}
-            title={autoPausedNote || 'Automatically refresh every 3s'}
-          >
-            {autoRefresh ? '⏱ Auto 3s: ON' : autoPausedNote ? '⏸ Auto: PAUSED (>2s)' : '⏱ Auto 3s: OFF'}
-          </button>
-        )}
+            {telemetry ? (
+              <span className="oss2-muted oss2-mono" style={{ whiteSpace: 'nowrap', fontSize: 11 }}>
+                {formatNum(telemetry.total_cells)} buckets · ★{telemetry.max_stars} · 🔑{telemetry.max_keys} · best f{telemetry.best_frames}
+              </span>
+            ) : venturiData?.replay ? (
+              <span className="oss2-muted oss2-mono" style={{ whiteSpace: 'nowrap', fontSize: 11 }}>
+                120★ + Grand · {formatNum(venturiData.replay.frames)}f · {Object.keys(venturiData.lens_hits || {}).length} Lenses hit
+              </span>
+            ) : null}
 
-        <button
-          className="oss2-btn"
-          onClick={() => loadAllData({ force: true, isAuto: false, includeRuns: true })}
-          title="Refresh now"
-        >
-          {loadingZone ? '⏳ Loading…' : '↻ Refresh'}
-        </button>
+            {!staticSnapshot && selectedRun && (
+              <button
+                className={`oss2-btn${autoRefresh ? ' active' : ''}`}
+                onClick={() => {
+                  setAutoPausedNote(null);
+                  setAutoRefresh((v) => !v);
+                }}
+                title={autoPausedNote || 'Automatically refresh every 3s'}
+              >
+                {autoRefresh ? '⏱ Auto 3s: ON' : autoPausedNote ? '⏸ Auto: PAUSED (>2s)' : '⏱ Auto 3s: OFF'}
+              </button>
+            )}
 
-        {lastUpdated && (
-          <span className="oss2-muted oss2-mono" style={{ fontSize: 10.5, whiteSpace: 'nowrap' }}>
-            {lastUpdated.toLocaleTimeString()}
-            {lastRefreshMs != null ? ` (${lastRefreshMs}ms)` : ''}
-          </span>
+            <button
+              className="oss2-btn"
+              onClick={() => loadAllData({ force: true, isAuto: false, includeRuns: true })}
+              title="Refresh now"
+            >
+              {loadingZone ? '⏳ Loading…' : '↻ Refresh'}
+            </button>
+
+            {lastUpdated && (
+              <span className="oss2-muted oss2-mono" style={{ fontSize: 10.5, whiteSpace: 'nowrap' }}>
+                {lastUpdated.toLocaleTimeString()}
+                {lastRefreshMs != null ? ` (${lastRefreshMs}ms)` : ''}
+              </span>
+            )}
+          </>
         )}
       </header>
 
@@ -1319,6 +1439,308 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
 
       {/* PAGE 1: 3D ROUTE & LENSES VIEW */}
       {page === 'live3d' ? (
+        isMobile ? (
+          <div className={`venturi-mobile-layout ${isMobileLandscape ? 'landscape' : 'portrait'}${mobileDrawerOpen ? ' drawer-open' : ' drawer-closed'}`}>
+            <div className="venturi-mobile-stage">
+              <Oss2Map3D
+                level={levelArea?.level ?? 13}
+                area={levelArea?.area ?? 1}
+                cells={runData?.cells || []}
+                lineage={runData?.lineage || []}
+                facetsInLevel={facetsInLevel}
+                toggles={toggles}
+                geomMode={geomMode}
+                onCycleGeom={cycleGeom}
+                onFit={() => setFitSeq((s) => s + 1)}
+                selectedFacetId={selectedFacetId}
+                selectedCell={selectedCell}
+                onSelectFacet={handleSelectFacet}
+                onSelectCell={handleSelectCell}
+                focusRequest={focusRequest}
+                fitSeq={fitSeq}
+                stageNameById={stageNameById}
+                selectedStar={selectedStar}
+                starRouteSegments={starRouteSegments}
+                starLensMarkers={starLensMarkers}
+                activeSample={activeSample}
+                onJumpLens={handleJumpLensFirstEntry}
+                routeOverlay={routeOverlay}
+                isMobile
+              />
+            </div>
+
+            {mobileDrawerOpen && (
+              <aside className="venturi-mobile-drawer" data-testid="mobile-drawer">
+                <div className="venturi-mobile-tabs" role="tablist" aria-label="Mobile panel sections">
+                  {[
+                    ['lenses', `Lenses (${starLensMarkers.length || facetsInLevel.length})`],
+                    ['stars', 'Stars'],
+                    ['live', 'Live SM64'],
+                    ['details', 'Details'],
+                  ].map(([key, label]) => (
+                    <button
+                      key={key}
+                      role="tab"
+                      aria-selected={mobileTab === key}
+                      className={`venturi-mobile-tab${mobileTab === key ? ' active' : ''}`}
+                      data-testid={`mobile-tab-${key}`}
+                      onClick={() => setMobileTab(key)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="venturi-mobile-drawer-body">
+                  {mobileTab === 'lenses' && (
+                    <>
+                      {!selectedRun && selectedStar && starLensMarkers.length > 0 && (
+                        <div className="oss2-card" data-testid="venturi-star-lenses">
+                          <div className="oss2-card-title">
+                            ⚡ Lenses Hit in {selectedStar.id} ({starLensMarkers.length})
+                          </div>
+                          <div className="oss2-facet-list venturi-mobile-list">
+                            {starLensMarkers.map((mk) => {
+                              const isSel = mk.id === selectedFacetId;
+                              const color = kindColor(mk.kind);
+                              return (
+                                <div
+                                  key={`${mk.id}-${mk.frame}`}
+                                  className={`oss2-facet-row${isSel ? ' selected' : ''}`}
+                                  data-testid={`lens-jump-${mk.name}`}
+                                  onClick={() => handleJumpLensFirstEntry(mk.id)}
+                                >
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                                    <span className="oss2-swatch" style={{ background: color }} />
+                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: mk.kind === 'Stage' ? 700 : 500 }}>
+                                      {mk.name}
+                                    </span>
+                                  </div>
+                                  <span className="oss2-level-meta">
+                                    <span className="oss2-muted" style={{ fontSize: 10 }}>L{mk.level}A{mk.area}</span>
+                                    <span className="venturi-jump-pill in-star">⏭ f{formatNum(mk.frame)}</span>
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="oss2-card">
+                        <div className="oss2-card-title">
+                          🧩 Lenses in {formatLevelArea(levelArea?.level, levelArea?.area)} ({facetsInLevel.length})
+                        </div>
+                        <div className="oss2-facet-list venturi-mobile-list">
+                          {facetsInLevel.map((f) => {
+                            const isSel = f.id === selectedFacetId;
+                            const color = kindColor(f.kind);
+                            const firstEntry = getLensFirstEntry(venturiData, f.id, selectedStar?.id);
+                            return (
+                              <div
+                                key={f.id}
+                                className={`oss2-facet-row${isSel ? ' selected' : ''}`}
+                                onClick={() => handleJumpLensFirstEntry(f.id)}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                                  <span className="oss2-swatch" style={{ background: color }} />
+                                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: f.kind === 'Stage' ? 700 : 500 }}>
+                                    {f.name}
+                                  </span>
+                                </div>
+                                <span className="oss2-level-meta">
+                                  {firstEntry ? (
+                                    <span className={`venturi-jump-pill${firstEntry.inSelectedStar ? ' in-star' : ''}`}>
+                                      ⏭ f{formatNum(firstEntry.frame)}
+                                    </span>
+                                  ) : (
+                                    <span className="oss2-muted" style={{ fontSize: 10 }}>—</span>
+                                  )}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {mobileTab === 'stars' && (
+                    <>
+                      {!selectedRun && venturiData && (
+                        <div className="oss2-card">
+                          <div className="oss2-card-head">
+                            <span className="oss2-card-title">⭐ Star / Visit ({venturiData.stars?.length || 0})</span>
+                            {selectedStar?.id !== VENTURI_DEFAULT_STAR && (
+                              <button className="oss2-btn" onClick={() => handleSelectStar(VENTURI_DEFAULT_STAR)}>
+                                THI 100c
+                              </button>
+                            )}
+                          </div>
+                          <select
+                            className="oss2-select"
+                            style={{ width: '100%', maxWidth: '100%' }}
+                            value={selectedStar?.id || ''}
+                            onChange={(e) => handleSelectStar(e.target.value)}
+                            aria-label="Select Star or Visit"
+                            data-testid="venturi-star-select"
+                          >
+                            {(venturiData.stars || []).map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.title} · {s.duration}f
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            className="oss2-input"
+                            type="search"
+                            placeholder="Filter stars (e.g. THI, BoB, 100c)…"
+                            value={starSearch}
+                            onChange={(e) => setStarSearch(e.target.value)}
+                          />
+                          {starSearch.trim() && (
+                            <div className="oss2-level-list" style={{ maxHeight: 150 }}>
+                              {filteredStars.map((s) => (
+                                <button
+                                  key={s.id}
+                                  className={`oss2-level-item${s.id === selectedStar?.id ? ' active' : ''}`}
+                                  onClick={() => handleSelectStar(s.id)}
+                                >
+                                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.title}</span>
+                                  <span className="oss2-level-meta"><b>{s.duration}f</b></span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="oss2-card">
+                        <div className="oss2-card-title">📚 Atlas &amp; Dataset</div>
+                        {atlases.length > 0 && (
+                          <select
+                            className="oss2-select"
+                            style={{ width: '100%', maxWidth: '100%' }}
+                            value={selectedAtlasFile}
+                            onChange={(e) => handleSelectAtlas(e.target.value)}
+                            data-testid="venturi-atlas-select"
+                          >
+                            {atlases.map((a) => (
+                              <option key={a.filename} value={a.filename}>
+                                {a.featured ? '★ ' : ''}{a.name} ({a.stages_count}s / {a.facets_count} Lenses)
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+
+                      <div className="oss2-card">
+                        <div className="oss2-card-title">📍 Level / Area ({levelOptions.length})</div>
+                        <div className="oss2-level-list">
+                          {levelOptions.map((opt) => {
+                            const active = levelArea && opt.level === levelArea.level && opt.area === levelArea.area;
+                            return (
+                              <button
+                                key={`${opt.level}:${opt.area}`}
+                                className={`oss2-level-item${active ? ' active' : ''}`}
+                                onClick={() => handleSelectLevelArea(opt.level, opt.area)}
+                              >
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {formatLevelArea(opt.level, opt.area)}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {mobileTab === 'live' && (
+                    <div className="venturi-mobile-live-wrap">
+                      {venturiData?.replay?.file && selectedStar && effectiveFrame != null && (
+                        <VenturiLiveDock
+                          replayFile={venturiData.replay.file}
+                          version={venturiData.replay.version || 'jp'}
+                          star={selectedStar}
+                          activeFrame={effectiveFrame}
+                          seekSeq={liveSeekSeq}
+                          playing={previewPlaying}
+                          speed={livePrefs.liveSpeed}
+                          muted={livePrefs.liveMuted}
+                          onSpeedChange={(sp) => setLivePref('liveSpeed', sp)}
+                          onMutedChange={(m) => setLivePref('liveMuted', m)}
+                          onPlayToggle={() => setPreviewPlaying((p) => !p)}
+                          onLiveState={handleLiveState}
+                          onClose={() => setMobileTab('lenses')}
+                        />
+                      )}
+                      {onPlay && selectedStar && (
+                        <button className="oss2-btn primary" style={{ width: '100%', padding: '8px 10px' }} onClick={handleOpenBestRunInViewer}>
+                          ↗ Open Full Replay Viewer (f{formatNum(effectiveFrame)})
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {mobileTab === 'details' && (
+                    <>
+                      {selectedFacet && (
+                        <div className="oss2-card">
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                            <span className="oss2-kind-badge" style={{ color: kindColor(selectedFacet.kind), borderColor: kindColor(selectedFacet.kind) }}>
+                              {selectedFacet.kind} · #{selectedFacet.id}
+                            </span>
+                            <button className="oss2-btn" onClick={() => focusFacet(selectedFacet)}>🎯 Focus</button>
+                          </div>
+                          <b style={{ fontSize: 14, color: '#f8fafc' }}>{selectedFacet.name}</b>
+                          {selectedFacetFirstEntry && (
+                            <button
+                              className="oss2-btn primary"
+                              style={{ width: '100%', padding: '7px 10px' }}
+                              onClick={() => handleJumpLensFirstEntry(selectedFacet.id)}
+                            >
+                              ⏭ First Entry · f{formatNum(selectedFacetFirstEntry.frame)} ({formatClock(selectedFacetFirstEntry.frame)})
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      <div className="oss2-card">
+                        <div className="oss2-card-title">🎛️ Route &amp; Lens Toggles</div>
+                        <div className="oss2-toggle-grid">
+                          <label className="oss2-check">
+                            <input type="checkbox" checked={toggles.showRoute !== false} onChange={(e) => setToggle('showRoute', e.target.checked)} data-testid="toggle-show-route" />
+                            Star Route
+                          </label>
+                          <label className="oss2-check">
+                            <input type="checkbox" checked={toggles.timeColorRoute !== false} onChange={(e) => setToggle('timeColorRoute', e.target.checked)} data-testid="toggle-time-color" />
+                            Time Gradient
+                          </label>
+                          <label className="oss2-check">
+                            <input type="checkbox" checked={toggles.showLensMarkers !== false} onChange={(e) => setToggle('showLensMarkers', e.target.checked)} data-testid="toggle-lens-markers" />
+                            Lens Beacons
+                          </label>
+                          <label className="oss2-check">
+                            <input type="checkbox" checked={toggles.showLabels} onChange={(e) => setToggle('showLabels', e.target.checked)} data-testid="toggle-labels" />
+                            3D Labels
+                          </label>
+                          <label className="oss2-check">
+                            <input type="checkbox" checked={toggles.showLens} onChange={(e) => setToggle('showLens', e.target.checked)} />
+                            Lens Volumes
+                          </label>
+                          <label className="oss2-check">
+                            <input type="checkbox" checked={toggles.showWireframes} onChange={(e) => setToggle('showWireframes', e.target.checked)} />
+                            Wireframes
+                          </label>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </aside>
+            )}
+          </div>
+        ) : (
         <div className="oss2-live-grid">
           {/* LEFT PANEL: Star Selector, Level/Area, Toggles, Global Config */}
           <aside className="oss2-panel left">
@@ -2030,6 +2452,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
             </div>
           </aside>
         </div>
+        )
       ) : (
         /* PAGE 2: FULL ATLAS GRAPH */
         <Oss2AtlasExplorer

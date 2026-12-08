@@ -251,3 +251,136 @@ test(
     }
   },
 );
+
+test(
+  'Venturi Mobile Portrait (390x844), Landscape (844x390), and Live Rotation Canvas Sizing (hasTouch, DPR=2)',
+  { skip: missingDist ? `missing ${distIndex}` : false, timeout: 90_000 },
+  async () => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+      deviceScaleFactor: 2,
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+    page.on('console', (m) => {
+      if (m.type() === 'error') errors.push(`console.error: ${m.text()}`);
+    });
+
+    const readCanvasMetrics = () =>
+      page.evaluate(() => {
+        const canvas = document.querySelector('.oss2-canvas-host canvas');
+        const host = document.querySelector('.oss2-canvas-host');
+        const topbar = document.querySelector('.oss2-topbar');
+        const hudTop = document.querySelector('.oss2-hud-top');
+        const tl = document.querySelector('[data-testid="venturi-timeline"]');
+        const scrub = document.querySelector('[data-testid="venturi-scrubber"]');
+        const cr = canvas?.getBoundingClientRect();
+        const hr = host?.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        return {
+          innerW: window.innerWidth,
+          innerH: window.innerHeight,
+          scrollW: document.documentElement.scrollWidth,
+          clientW: document.documentElement.clientWidth,
+          dpr,
+          topbarH: topbar ? Math.round(topbar.getBoundingClientRect().height) : 0,
+          hudBottom: hudTop ? Math.round(hudTop.getBoundingClientRect().bottom) : 0,
+          tlTop: tl ? Math.round(tl.getBoundingClientRect().top) : 9999,
+          scrubberH: scrub ? Math.round(scrub.getBoundingClientRect().height) : 0,
+          canvasTouchAction: canvas ? getComputedStyle(canvas).touchAction : '',
+          cssW: cr ? Math.round(cr.width) : 0,
+          cssH: cr ? Math.round(cr.height) : 0,
+          hostW: hr ? Math.round(hr.width) : 0,
+          hostH: hr ? Math.round(hr.height) : 0,
+          bufW: canvas?.width || 0,
+          bufH: canvas?.height || 0,
+          mode: window.__venturiState?.viewportMode,
+          drawerOpen: window.__venturiState?.mobileDrawerOpen,
+          activeFrame: window.__venturiState?.activeFrame,
+        };
+      });
+
+    try {
+      // 1. Mobile Portrait (390x844)
+      console.log('[M1] Opening Mobile Portrait 390x844 (DPR=2, hasTouch)');
+      await page.goto(`${base}?venturi=1&oss2static=1`, { waitUntil: 'networkidle' });
+      await page.getByTestId('mobile-drawer').waitFor({ timeout: 20_000 });
+      await page.waitForFunction(
+        () => window.__venturiState?.starId === 'THI:100c' && window.__venturiState?.viewportMode === 'mobile-portrait',
+        undefined,
+        { timeout: 15_000 },
+      );
+
+      // Give ResizeObserver 1 animation frame to settle
+      await page.waitForTimeout(150);
+      const p1 = await readCanvasMetrics();
+      assert.ok(p1.scrollW <= p1.clientW, `Portrait horizontal overflow: scrollW=${p1.scrollW} > clientW=${p1.clientW}`);
+      assert.ok(p1.cssW >= 340 && p1.cssH >= 240, `Portrait canvas too small: ${p1.cssW}x${p1.cssH}`);
+      assert.ok(p1.scrubberH >= 40, `Portrait scrubber touch target should be >= 40px, got ${p1.scrubberH}px`);
+      assert.equal(p1.canvasTouchAction, 'none', '3D canvas must have touch-action: none');
+      assert.ok(Math.abs(p1.bufW - Math.round(p1.cssW * p1.dpr)) <= 2, `Portrait canvas bufW=${p1.bufW} != cssW*dpr=${Math.round(p1.cssW * p1.dpr)}`);
+      assert.ok(Math.abs(p1.bufH - Math.round(p1.cssH * p1.dpr)) <= 2, `Portrait canvas bufH=${p1.bufH} != cssH*dpr=${Math.round(p1.cssH * p1.dpr)}`);
+      assert.ok(p1.hudBottom <= p1.tlTop, `Portrait HUD (${p1.hudBottom}) overlaps timeline (${p1.tlTop})`);
+      console.log(`[M1] Portrait verified: canvas=${p1.cssW}x${p1.cssH} (buf ${p1.bufW}x${p1.bufH}), scrubber=${p1.scrubberH}px`);
+
+      // Tap a Lens in the mobile drawer -> must jump activeFrame cleanly
+      await page.getByTestId('lens-jump-THIKoopaLooseCoin').tap();
+      await page.waitForFunction(() => window.__venturiState?.activeFrame === 97466, undefined, { timeout: 10_000 });
+
+      // Collapse & expand the mobile drawer -> canvas grows cleanly & backing buffer matches!
+      await page.getByTestId('mobile-drawer-toggle').tap();
+      await page.waitForFunction(() => window.__venturiState?.mobileDrawerOpen === false, undefined, { timeout: 5_000 });
+      await page.waitForTimeout(150);
+      const pCollapsed = await readCanvasMetrics();
+      assert.ok(pCollapsed.cssH > p1.cssH + 150, `Collapsing portrait drawer should expand canvas: ${p1.cssH} -> ${pCollapsed.cssH}`);
+      assert.ok(Math.abs(pCollapsed.bufH - Math.round(pCollapsed.cssH * pCollapsed.dpr)) <= 2, 'Collapsed canvas buffer must resize to match');
+
+      await page.getByTestId('mobile-drawer-toggle').tap();
+      await page.waitForFunction(() => window.__venturiState?.mobileDrawerOpen === true, undefined, { timeout: 5_000 });
+
+      // 2. Rotate mid-session from Portrait (390x844) -> Landscape (844x390)!
+      console.log('[M2] Rotating live session to Mobile Landscape 844x390');
+      await page.setViewportSize({ width: 844, height: 390 });
+      await page.waitForFunction(() => window.__venturiState?.viewportMode === 'mobile-landscape', undefined, { timeout: 10_000 });
+      await page.waitForTimeout(200);
+
+      const l1 = await readCanvasMetrics();
+      assert.ok(l1.scrollW <= l1.clientW, `Landscape horizontal overflow: scrollW=${l1.scrollW} > clientW=${l1.clientW}`);
+      assert.ok(l1.topbarH <= 42, `Landscape topbar must be <= 42px, got ${l1.topbarH}px`);
+      assert.ok(l1.cssW >= 400 && l1.cssH >= 200, `Landscape canvas too small: ${l1.cssW}x${l1.cssH}`);
+      assert.ok(Math.abs(l1.bufW - Math.round(l1.cssW * l1.dpr)) <= 2, `Rotated bufW=${l1.bufW} != cssW*dpr=${Math.round(l1.cssW * l1.dpr)}`);
+      assert.ok(Math.abs(l1.bufH - Math.round(l1.cssH * l1.dpr)) <= 2, `Rotated bufH=${l1.bufH} != cssH*dpr=${Math.round(l1.cssH * l1.dpr)}`);
+      assert.ok(l1.hudBottom <= l1.tlTop, `Landscape HUD (${l1.hudBottom}) overlaps timeline (${l1.tlTop})`);
+      console.log(`[M2] Landscape verified: topbar=${l1.topbarH}px, canvas=${l1.cssW}x${l1.cssH} (buf ${l1.bufW}x${l1.bufH})`);
+
+      // Tap earlier Lens in landscape right drawer -> backward jump to f96135!
+      await page.getByTestId('lens-jump-THIBljSites').tap();
+      await page.waitForFunction(() => window.__venturiState?.activeFrame === 96135, undefined, { timeout: 10_000 });
+
+      // Hide landscape drawer -> canvas expands to full width & backing buffer resizes cleanly!
+      await page.getByTestId('mobile-drawer-toggle').tap();
+      await page.waitForFunction(() => window.__venturiState?.mobileDrawerOpen === false, undefined, { timeout: 5_000 });
+      await page.waitForTimeout(150);
+      const lFull = await readCanvasMetrics();
+      assert.ok(lFull.cssW >= 800, `Hiding landscape drawer should give full-width canvas, got ${lFull.cssW}px`);
+      assert.ok(Math.abs(lFull.bufW - Math.round(lFull.cssW * lFull.dpr)) <= 2, 'Full-width landscape canvas buffer must match');
+
+      // Switch to Atlas Graph tab on mobile landscape -> zero horizontal overflow
+      await page.getByRole('tab', { name: /Graph/i }).tap();
+      await page.waitForFunction(() => window.__venturiState?.page === 'explorer', undefined, { timeout: 10_000 });
+      const graphOverflow = await page.evaluate(() => ({
+        scrollW: document.documentElement.scrollWidth,
+        clientW: document.documentElement.clientWidth,
+      }));
+      assert.ok(graphOverflow.scrollW <= graphOverflow.clientW, `Mobile Atlas Graph overflow: ${graphOverflow.scrollW} > ${graphOverflow.clientW}`);
+
+      assert.deepEqual(errors, [], `Expected zero mobile console/page errors, got: ${errors.join(' | ')}`);
+      console.log('[M2] Mobile Portrait + Landscape + Live Rotation ALL PASSED with 0 errors!');
+    } finally {
+      await context.close();
+    }
+  },
+);
