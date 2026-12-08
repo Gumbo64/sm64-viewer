@@ -207,3 +207,33 @@ test('Hub, Castle, and Bowser stages populate real transit passes, star-windowed
   const catUs = buildStageCatalog(star120UsAtlas.atlas, venturiJson);
   assert.ok(catUs.length >= 40, `star120_us must have >= 40 stages, got ${catUs.length}`);
 });
+
+test('bundled route_gates.json has Frame-0 US & JP gate precision, 3D crit coords, RngLens spheres, and 0f manip spots', () => {
+  const gatesPath = path.join(here, '../../public/venturi/route_gates.json');
+  const gates = JSON.parse(fs.readFileSync(gatesPath, 'utf8'));
+
+  assert.equal(gates.us.stars_total, 120);
+  assert.equal(gates.jp.stars_total, 120);
+  assert.equal(gates.us.frames, 128808);
+  assert.equal(gates.jp.frames, 129270);
+  assert.equal(gates.compare.length, 121, 'Compare table must cover all 120 stars + Grand Star');
+
+  for (const rom of ['us', 'jp']) {
+    const r = gates[rom];
+    assert.ok(r.visits.length >= 100, `${rom} must have >= 100 visits`);
+    assert.ok(r.summary.rng_gates >= 25, `${rom} must have >= 25 RNG gates`);
+    assert.ok(r.summary.gt_gates >= 10, `${rom} must have >= 10 GT gates`);
+    assert.ok(r.summary.invariant_visits >= 50, `${rom} must have >= 50 invariant visits`);
+    assert.ok(r.summary.zero_gt_tail && r.summary.zero_gt_tail.stars_count >= 20, `${rom} must detect Zero-GT Tail`);
+    assert.ok(r.rng_lenses.length >= 25, `${rom} must include RngLens choke spheres`);
+    assert.ok(r.manip_spots.length >= 20, `${rom} must include mined 0f manip spots`);
+    const rngCritCount = r.visits.filter((v) => v.rng_crit && v.rng_crit.pos?.length === 3).length;
+    const gtCritCount = r.visits.filter((v) => v.gt_crit && v.gt_crit.pos?.length === 3).length;
+    assert.equal(rngCritCount, r.summary.rng_gates, `Every ${rom} RNG gate must record a 3D rng_crit`);
+    assert.equal(gtCritCount, r.summary.gt_gates, `Every ${rom} GT gate must record a 3D gt_crit`);
+  }
+
+  const jpWf100 = gates.jp.visits.find((v) => v.name === 'WF:100c+WF:S4');
+  assert.ok(jpWf100 && jpWf100.gpu_basin, 'JP WF:100c must attach GPU basin pass-rate metadata');
+  assert.ok(jpWf100.manip_spots.length >= 1, 'JP WF:100c must attach mined 0f manip spots');
+});

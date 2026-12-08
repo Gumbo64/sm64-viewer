@@ -315,7 +315,7 @@ function ResultTable({ table, onUrl, title }) {
 }
 
 /** Start screen: open a file, pick a bundled example, or load from a URL. */
-export default function ReplayPicker({ onFile, onUrl, onTree, onOss, onOss2, onRoutes, onAr, onEvo, onDelta, error }) {
+export default function ReplayPicker({ onFile, onUrl, onTree, onOss, onOss2, onGates, onRoutes, onAr, onEvo, onDelta, error }) {
   const [examples, setExamples] = useState([]);
   const [url, setUrl] = useState('');
   const [prefs, setPrefs] = useState(loadPrefs);
@@ -373,6 +373,16 @@ export default function ReplayPicker({ onFile, onUrl, onTree, onOss, onOss2, onR
               data-testid="open-venturi-btn"
             >
               Venturi Atlas ▸
+            </button>
+          )}
+          {onGates && (
+            <button
+              className="toggle"
+              onClick={onGates}
+              title="US 7310M & JP 120★ Routes & Gates inside the 3D Route Viewer: RNG/GT precision, 3D divergence pins, and 0f manip spots"
+              data-testid="open-gates-btn"
+            >
+              🧭 Routes &amp; Gates ▸
             </button>
           )}
           {onRoutes && (

@@ -284,6 +284,8 @@ export default function Oss2Map3D({
   romWarning = null,
   romSeq = 0,
   isMobile = false,
+  gateMarkers = null,
+  onSelectGateMarker = null,
 }) {
   const hostRef = useRef(null);
   const threeRef = useRef(null);
@@ -297,6 +299,8 @@ export default function Oss2Map3D({
   onSelectCellRef.current = onSelectCell;
   const onJumpLensRef = useRef(onJumpLens);
   onJumpLensRef.current = onJumpLens;
+  const onSelectGateMarkerRef = useRef(onSelectGateMarker);
+  onSelectGateMarkerRef.current = onSelectGateMarker;
   const levelKeyRef = useRef(`${level}:${area || 1}`);
   levelKeyRef.current = `${level}:${area || 1}`;
 
@@ -375,9 +379,10 @@ export default function Oss2Map3D({
     const cellsGroup = new THREE.Group();
     const lineageGroup = new THREE.Group();
     const routeGroup = new THREE.Group();
+    const gatesGroup = new THREE.Group();
     const cursorGroup = new THREE.Group();
     const selectionGroup = new THREE.Group();
-    scene.add(geomGroup, volumesGroup, cellsGroup, lineageGroup, routeGroup, cursorGroup, selectionGroup);
+    scene.add(geomGroup, volumesGroup, cellsGroup, lineageGroup, routeGroup, gatesGroup, cursorGroup, selectionGroup);
 
     const pointTex = makeCirclePointTexture();
     const raycaster = new THREE.Raycaster();
@@ -394,6 +399,7 @@ export default function Oss2Map3D({
       cellsGroup,
       lineageGroup,
       routeGroup,
+      gatesGroup,
       cursorGroup,
       selectionGroup,
       pointTex,
@@ -401,6 +407,7 @@ export default function Oss2Map3D({
       focusedForLevel: null,
       pickableVolumes: [], // [{ mesh, node, info }]
       pickableLensMarkers: [], // [{ mesh, marker }]
+      pickableGateMarkers: [], // [{ mesh, marker }]
       pointsObj: null,
       pointsCells: [],
       lineMats: [],
@@ -463,6 +470,27 @@ export default function Oss2Map3D({
 
       const rect = setNdc(ev);
       raycaster.setFromCamera(ndc, camera);
+      const gateMeshes = state.pickableGateMarkers.map((m) => m.mesh);
+      if (gateMeshes.length) {
+        const ghits = raycaster.intersectObjects(gateMeshes, false);
+        if (ghits.length) {
+          const gm = ghits[0].object.userData?.venturiGateMarker;
+          if (gm) {
+            renderer.domElement.style.cursor = 'pointer';
+            const hk = `gm:${gm.kind}:${gm.frame}:${gm.label}`;
+            if (hk !== lastHoverKey) {
+              lastHoverKey = hk;
+              setHoverInfo({
+                x: ev.clientX - rect.left,
+                y: ev.clientY - rect.top,
+                type: 'gate_marker',
+                marker: gm,
+              });
+            }
+            return;
+          }
+        }
+      }
       const markerMeshes = state.pickableLensMarkers.map((m) => m.mesh);
       if (markerMeshes.length) {
         const mhits = raycaster.intersectObjects(markerMeshes, false);
@@ -543,6 +571,19 @@ export default function Oss2Map3D({
 
       setNdc(ev);
       raycaster.setFromCamera(ndc, camera);
+
+      // 0a. Check 3D Gate / Critical Divergence / 0f Manip pins first
+      const gateMeshes = state.pickableGateMarkers.map((m) => m.mesh);
+      if (gateMeshes.length) {
+        const ghits = raycaster.intersectObjects(gateMeshes, false);
+        if (ghits.length) {
+          const gm = ghits[0].object.userData?.venturiGateMarker;
+          if (gm) {
+            onSelectGateMarkerRef.current?.(gm);
+            return;
+          }
+        }
+      }
 
       // 0. Check Venturi Lens first-entry beacons on the route first
       const markerMeshes = state.pickableLensMarkers.map((m) => m.mesh);
@@ -664,6 +705,7 @@ export default function Oss2Map3D({
       disposeGroup(cellsGroup);
       disposeGroup(lineageGroup);
       disposeGroup(routeGroup);
+      disposeGroup(gatesGroup);
       disposeGroup(cursorGroup);
       disposeGroup(selectionGroup);
       pointTex.dispose();
@@ -1426,6 +1468,138 @@ export default function Oss2Map3D({
     toggles.showLabels,
   ]);
 
+  // 6b2. Rebuild 3D Gate Markers: Red RNG Crits, Amber GT Crits, Cyan/Green 0f Manip Spots & RngLens Choke Spheres
+  useEffect(() => {
+    const st = threeRef.current;
+    if (!st) return;
+    disposeGroup(st.gatesGroup);
+    st.pickableGateMarkers = [];
+
+    const showGates = toggles.showGateMarkers !== false;
+    let rngCritsCount = 0;
+    let gtCritsCount = 0;
+    let manipCount = 0;
+    let lensCount = 0;
+
+    if (showGates && gateMarkers) {
+      const addPinMarker = (mk, colorHex, geom, liftY, sublabel) => {
+        if (!Array.isArray(mk.pos) || mk.pos.length !== 3) return;
+        const [x, y, z] = mk.pos;
+        const isHi = Boolean(mk.active);
+        const mesh = new THREE.Mesh(
+          geom,
+          new THREE.MeshBasicMaterial({ color: colorHex, depthTest: false }),
+        );
+        mesh.position.set(x, y + liftY, z);
+        mesh.renderOrder = isHi ? 27 : 24;
+        mesh.userData = { venturiGateMarker: mk };
+        st.gatesGroup.add(mesh);
+        st.pickableGateMarkers.push({ mesh, marker: mk });
+
+        const stemGeo = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(x, y, z),
+          new THREE.Vector3(x, y + liftY, z),
+        ]);
+        const stem = new THREE.Line(
+          stemGeo,
+          new THREE.LineBasicMaterial({ color: colorHex, transparent: true, opacity: isHi ? 0.95 : 0.65, depthTest: false }),
+        );
+        stem.renderOrder = 23;
+        st.gatesGroup.add(stem);
+
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(isHi ? 130 : 90, isHi ? 185 : 128, 28),
+          new THREE.MeshBasicMaterial({ color: colorHex, side: THREE.DoubleSide, transparent: true, opacity: isHi ? 0.92 : 0.62, depthTest: false }),
+        );
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(x, y + 32, z);
+        ring.renderOrder = 23;
+        st.gatesGroup.add(ring);
+
+        if (toggles.showLabels && (isHi || mk.alwaysLabel)) {
+          const spr = makeLabelSprite(mk.label, colorHex, sublabel);
+          spr.position.set(x, y + liftY + 170, z);
+          spr.renderOrder = 28;
+          st.gatesGroup.add(spr);
+        }
+      };
+
+      // Red: RNG critical divergence points
+      for (const rc of gateMarkers.rngCrits || []) {
+        if (rc.level !== level || rc.area !== area) continue;
+        rngCritsCount += 1;
+        addPinMarker(
+          { ...rc, kind: 'rng_crit', alwaysLabel: rngCritsCount <= 6 },
+          '#ef4444',
+          new THREE.OctahedronGeometry(rc.active ? 135 : 98, 0),
+          150,
+          `RNG crit · f${rc.frame}`,
+        );
+      }
+
+      // Amber/Orange: GT critical divergence points
+      for (const gc of gateMarkers.gtCrits || []) {
+        if (gc.level !== level || gc.area !== area) continue;
+        gtCritsCount += 1;
+        addPinMarker(
+          { ...gc, kind: 'gt_crit', alwaysLabel: gtCritsCount <= 6 },
+          '#f59e0b',
+          new THREE.ConeGeometry(gc.active ? 105 : 78, gc.active ? 210 : 155, 6),
+          170,
+          `GT(${gc.dgt}) crit · f${gc.frame}`,
+        );
+      }
+
+      // Cyan/Emerald: Mined 0f manip spots
+      for (const ms of gateMarkers.manipSpots || []) {
+        if (ms.level !== level || ms.area !== area) continue;
+        manipCount += 1;
+        addPinMarker(
+          { ...ms, kind: 'manip', alwaysLabel: manipCount <= 8 },
+          '#10b981',
+          new THREE.TorusGeometry(ms.active ? 95 : 72, 22, 10, 20),
+          120,
+          `0f ${ms.manipLabel || ms.kind} · f${ms.frame}`,
+        );
+      }
+
+      // Cyan choke spheres for RngLens nodes (especially helpful when inspecting US RngLens spheres on JP atlas!)
+      for (const rl of gateMarkers.rngLenses || []) {
+        if (rl.level !== level || rl.area !== area || !Array.isArray(rl.center)) continue;
+        lensCount += 1;
+        const [cx, cy, cz] = rl.center;
+        const r = Math.max(120, Number(rl.radius) || 350);
+        const sph = new THREE.Mesh(
+          new THREE.SphereGeometry(r, 20, 14),
+          new THREE.MeshBasicMaterial({
+            color: '#06b6d4',
+            transparent: true,
+            opacity: rl.active ? 0.2 : 0.1,
+            wireframe: true,
+            depthWrite: false,
+          }),
+        );
+        sph.position.set(cx, cy, cz);
+        sph.renderOrder = 16;
+        sph.userData = { venturiGateMarker: { ...rl, pos: rl.center, kind: 'rng_lens', label: rl.name } };
+        st.gatesGroup.add(sph);
+        st.pickableGateMarkers.push({ mesh: sph, marker: { ...rl, pos: rl.center, kind: 'rng_lens', label: rl.name } });
+      }
+    }
+
+    if (typeof window !== 'undefined') {
+      window.__venturiMapDebug = {
+        ...(window.__venturiMapDebug || {}),
+        gateMarkerCounts: {
+          rngCrits: rngCritsCount,
+          gtCrits: gtCritsCount,
+          manipSpots: manipCount,
+          rngLenses: lensCount,
+        },
+      };
+    }
+  }, [gateMarkers, level, area, toggles.showGateMarkers, toggles.showLabels]);
+
   // 6c. Rebuild Active Frame Cursor on the 3D Star Route
   useEffect(() => {
     const st = threeRef.current;
@@ -1612,10 +1786,10 @@ export default function Oss2Map3D({
           <div className="oss2-hud-chip">
             <span className="oss2-swatch" style={{ background: '#34d399' }} /> Lens
             <span className="oss2-swatch" style={{ background: '#22d3ee' }} /> RngLens
-            <span className="oss2-swatch" style={{ background: '#fbbf24' }} /> Side
-            <span className="oss2-swatch" style={{ background: '#fb7185' }} /> Quest/Boss
+            <span className="oss2-swatch" style={{ background: '#ef4444' }} /> RNG Crit
+            <span className="oss2-swatch" style={{ background: '#f59e0b' }} /> GT Crit
+            <span className="oss2-swatch" style={{ background: '#10b981' }} /> 0f Manip
             <span className="oss2-swatch" style={{ background: '#facc15' }} /> StarCollect
-            <span className="oss2-swatch" style={{ background: '#38bdf8' }} /> Stage Grid
           </div>
           <div className="oss2-hud-chip oss2-hud-hint">
             <span className="oss2-muted">
@@ -1633,7 +1807,36 @@ export default function Oss2Map3D({
             top: Math.max(12, hoverInfo.y - 12),
           }}
         >
-          {hoverInfo.type === 'lens_marker' ? (
+          {hoverInfo.type === 'gate_marker' ? (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3 }}>
+                <span
+                  className="oss2-kind-badge"
+                  style={{
+                    color: hoverInfo.marker.kind === 'rng_crit' ? '#f87171' : hoverInfo.marker.kind === 'gt_crit' ? '#fbbf24' : hoverInfo.marker.kind === 'manip' ? '#34d399' : '#22d3ee',
+                    borderColor: hoverInfo.marker.kind === 'rng_crit' ? '#ef4444' : hoverInfo.marker.kind === 'gt_crit' ? '#f59e0b' : hoverInfo.marker.kind === 'manip' ? '#10b981' : '#06b6d4',
+                  }}
+                >
+                  {hoverInfo.marker.kind === 'rng_crit'
+                    ? 'RNG CRIT'
+                    : hoverInfo.marker.kind === 'gt_crit'
+                      ? `GT(${hoverInfo.marker.dgt}) CRIT`
+                      : hoverInfo.marker.kind === 'manip'
+                        ? '0f MANIP'
+                        : 'RngLens'}
+                </span>
+                <b>{hoverInfo.marker.label}</b>
+              </div>
+              {hoverInfo.marker.frame != null && (
+                <div className="oss2-muted">
+                  Frame: <b style={{ color: '#fde047' }}>f{formatNum(hoverInfo.marker.frame)}</b>
+                  {hoverInfo.marker.reason && <> · {hoverInfo.marker.reason}</>}
+                  {hoverInfo.marker.delta_rng != null && <> · Δrng={hoverInfo.marker.delta_rng}</>}
+                </div>
+              )}
+              <div className="oss2-muted" style={{ fontSize: 10, marginTop: 2 }}>Click to focus &amp; seek</div>
+            </>
+          ) : hoverInfo.type === 'lens_marker' ? (
             <>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3 }}>
                 <span

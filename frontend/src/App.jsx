@@ -291,6 +291,11 @@ function Main() {
     setOss2({ rootKey: 'venturi', run: '' });
   };
 
+  const openGates = () => {
+    setQuery({ venturi: '1', panel: 'gates' }, { push: true });
+    setOss2({ rootKey: 'venturi', run: '', panel: 'gates' });
+  };
+
   // Sync top-level Venturi view when user presses browser Back/Forward between Picker <-> Venturi
   useEffect(() => {
     const onPop = () => {
@@ -427,7 +432,7 @@ function Main() {
         }}
       />
     );
-  if (!replay) return <ReplayPicker onFile={loadFile} onUrl={loadUrl} onTree={openTree} onOss={openOss} onOss2={openOss2} onRoutes={openRoutes} onAr={openAr} onEvo={openEvo} onDelta={openDelta} error={error} />;
+  if (!replay) return <ReplayPicker onFile={loadFile} onUrl={loadUrl} onTree={openTree} onOss={openOss} onOss2={openOss2} onGates={openGates} onRoutes={openRoutes} onAr={openAr} onEvo={openEvo} onDelta={openDelta} error={error} />;
   return (
     <>
       <Viewer
@@ -510,8 +515,8 @@ export default function App() {
       />
     );
   }
-  if ((q.has('venturi') || q.has('oss2')) && !q.get('m64')) {
-    const rootKey = q.has('venturi') ? 'venturi' : 'oss2';
+  if ((q.has('venturi') || q.has('oss2') || q.has('gates')) && !q.get('m64')) {
+    const rootKey = q.has('oss2') ? 'oss2' : 'venturi';
     const initState = readVenturiUrlState(q);
     return (
       <Oss2View

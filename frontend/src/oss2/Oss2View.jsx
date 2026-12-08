@@ -22,6 +22,7 @@ import {
   VENTURI_DEFAULT_STAGE,
   VENTURI_DEFAULT_STAR,
   buildStageCatalog,
+  fetchRouteGates,
   fetchVenturiData,
   findStarForFrame,
   getLensFirstEntry,
@@ -42,6 +43,7 @@ import Oss2Map3D from './Oss2Map3D';
 import Oss2AtlasExplorer from './Oss2AtlasExplorer';
 import FacetReplayButtons from './ReplayButtons';
 import VenturiLiveDock from './VenturiLiveDock';
+import RouteGatesPanel from './RouteGatesPanel';
 import DropZone from '../components/DropZone';
 import { ROM_SHA1, VERSION_NAME, addRom, storedVersions } from '../lib/roms';
 import { nextGeomMode, saveGeomMode } from '../oss/geomPrefs';
@@ -55,6 +57,7 @@ const DEFAULT_TOGGLES = {
   timeColorRoute: true,
   unionAll: true,
   showLensMarkers: true,
+  showGateMarkers: true,
   showLens: true,
   showSide: true,
   showQuest: true,
@@ -91,7 +94,14 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
   const isMobile = viewportMode !== 'desktop';
   const isMobileLandscape = viewportMode === 'mobile-landscape';
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(true);
-  const [mobileTab, setMobileTab] = useState('lenses'); // 'lenses' | 'stars' | 'live' | 'details'
+  const [mobileTab, setMobileTab] = useState(state?.panel === 'gates' ? 'gates' : 'lenses'); // 'lenses' | 'stars' | 'gates' | 'live' | 'details'
+  const [bottomTab, setBottomTab] = useState(state?.panel === 'gates' ? 'gates' : 'closed'); // 'closed' | 'gates'
+  const [gatesExpanded, setGatesExpanded] = useState(false);
+  const [gatesRomMode, setGatesRomMode] = useState('jp'); // 'jp' | 'us' | 'compare'
+  const [routeGatesData, setRouteGatesData] = useState(null);
+  const [routeGatesLoading, setRouteGatesLoading] = useState(false);
+  const [routeGatesErr, setRouteGatesErr] = useState(null);
+  const [selectedGateVisitKey, setSelectedGateVisitKey] = useState(null);
 
   // Track stored SM64 ROMs so we can prompt cleanly when US ROM (level geometry) is missing
   const [storedRoms, setStoredRoms] = useState(null); // null = checking | string[]
@@ -281,6 +291,25 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Load US & JP Route Gates dataset (empirical RNG/GT crits, 0f manip spots, RngLens choke spheres)
+  useEffect(() => {
+    const ac = new AbortController();
+    setRouteGatesLoading(true);
+    fetchRouteGates({ signal: ac.signal })
+      .then((d) => {
+        if (ac.signal.aborted) return;
+        setRouteGatesData(d);
+        setRouteGatesErr(null);
+      })
+      .catch((e) => {
+        if (e?.name !== 'AbortError') setRouteGatesErr(e.message || String(e));
+      })
+      .finally(() => {
+        if (!ac.signal.aborted) setRouteGatesLoading(false);
+      });
+    return () => ac.abort();
+  }, []);
+
   // Sync URL query params (pushes browser history entry on discrete navigation, replaces on scrub/init)
   useEffect(() => {
     if (suppressUrlSyncRef.current) {
@@ -295,6 +324,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
         run: selectedRun || '',
         atlas: selectedRun ? undefined : selectedAtlasFile,
         page: page === 'explorer' ? 'explorer' : undefined,
+        panel: bottomTab === 'gates' ? 'gates' : undefined,
         stage: selectedRun ? undefined : selectedStageId,
         star: selectedRun ? undefined : selectedStarId,
         level: levelArea?.level,
@@ -305,7 +335,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
       },
       { push },
     );
-  }, [selectedRun, selectedAtlasFile, page, selectedStageId, selectedStarId, levelArea, selectedFacetId, activeFrame]);
+  }, [selectedRun, selectedAtlasFile, page, bottomTab, selectedStageId, selectedStarId, levelArea, selectedFacetId, activeFrame]);
 
   // Browser Back / Forward (`popstate`) restores atlas / stage / star / Lens / frame / tab
   // while keeping ALL active user settings (toggles, livePrefs, loaded ROM) 100% intact!
@@ -318,6 +348,8 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
       pendingAtlasAutoJumpRef.current = null;
       setPreviewPlaying(false);
       setPage(next.page);
+      setBottomTab(next.panel === 'gates' ? 'gates' : 'closed');
+      if (next.panel === 'gates') setMobileTab('gates');
       setSelectedRun(next.run || '');
       setSelectedAtlasFile(next.atlas || VENTURI_DEFAULT_ATLAS);
       setSelectedStageId(next.stage || VENTURI_DEFAULT_STAGE);
@@ -987,6 +1019,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
       run: '',
       atlas: selectedAtlasFile,
       page: page === 'explorer' ? 'explorer' : undefined,
+      panel: bottomTab === 'gates' ? 'gates' : undefined,
       star: selectedStar?.id,
       level: levelArea?.level,
       area: levelArea?.area,
@@ -996,7 +1029,166 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
     if (onPlay) {
       onPlay({ url, start, land, version: venturiData.replay.version || 'jp', title, state: backState });
     }
-  }, [venturiData, effectiveFrame, selectedStar, selectedAtlasFile, page, levelArea, selectedFacetId, onPlay]);
+  }, [venturiData, effectiveFrame, selectedStar, selectedAtlasFile, page, bottomTab, levelArea, selectedFacetId, onPlay]);
+
+  // 3D Gate Markers for the active (level, area) from route_gates.json (Red RNG crits, Amber GT crits, Green 0f manips, Cyan RngLens)
+  const gateMarkers = useMemo(() => {
+    if (!routeGatesData || !levelArea || selectedRun) return null;
+    const romKey = gatesRomMode === 'us' ? 'us' : 'jp';
+    const route = routeGatesData[romKey];
+    if (!route) return null;
+
+    const lv = levelArea.level;
+    const ar = levelArea.area;
+    const rngCrits = [];
+    const gtCrits = [];
+
+    for (const v of route.visits || []) {
+      const isAct =
+        selectedGateVisitKey === `${romKey}:${v.visit_idx}` ||
+        (selectedStar?.id && v.venturi_star_id === selectedStar.id);
+      if (v.rng_crit && v.rng_crit.level === lv && v.rng_crit.area === ar) {
+        rngCrits.push({
+          ...v.rng_crit,
+          visit: v,
+          rom: romKey,
+          label: `${v.name} RNG`,
+          active: isAct,
+        });
+      }
+      if (v.gt_crit && v.gt_crit.level === lv && v.gt_crit.area === ar) {
+        gtCrits.push({
+          ...v.gt_crit,
+          visit: v,
+          rom: romKey,
+          label: `${v.name} GT(${v.gt_crit.dgt})`,
+          active: isAct,
+        });
+      }
+    }
+
+    const manipSpots = [];
+    for (const ms of route.manip_spots || []) {
+      if (ms.level !== lv || ms.area !== ar) continue;
+      manipSpots.push({
+        ...ms,
+        rom: romKey,
+        manipLabel: ms.label,
+        label: `0f ${ms.label}`,
+        active: Boolean(selectedStar && ms.frame >= selectedStar.start_frame - 250 && ms.frame <= selectedStar.end_frame),
+      });
+    }
+
+    // Show RngLens choke spheres from route_gates when viewing US mode (so US RngLens spheres show on top of JP atlas!)
+    const rngLenses =
+      romKey === 'us'
+        ? (route.rng_lenses || [])
+            .filter((rl) => rl.level === lv && rl.area === ar && Array.isArray(rl.center))
+            .map((rl) => ({ ...rl, rom: romKey, active: true }))
+        : [];
+
+    return { rngCrits, gtCrits, manipSpots, rngLenses };
+  }, [routeGatesData, levelArea, selectedRun, gatesRomMode, selectedGateVisitKey, selectedStar]);
+
+  // Clicking a Visit row in Routes & Gates jumps/focuses the 3D Route Viewer straight onto that segment!
+  const handleSelectGateVisit = useCallback(
+    ({ rom, visit, venturiStarId }) => {
+      if (!visit) return;
+      setSelectedGateVisitKey(`${rom}:${visit.visit_idx}`);
+      const vd = venturiDataRef.current;
+      const starObj = venturiStarId ? getStarById(vd, venturiStarId) : null;
+      if (starObj) {
+        const targetF = rom === 'jp' ? (visit.spawn_f || visit.entry_f) : starObj.start_frame;
+        handleSelectStar(starObj.id, { targetFrame: targetF, push: true });
+      } else {
+        const st = resolveStage(stageCatalog, { level: visit.level, area: visit.area });
+        if (st) {
+          handleSelectStage(st.id, { push: true });
+        } else {
+          userPickedLevelRef.current = true;
+          setLevelArea({ level: visit.level, area: visit.area });
+        }
+      }
+      const focusPos = visit.rng_crit?.pos || visit.gt_crit?.pos || visit.entry_pos;
+      if (Array.isArray(focusPos) && focusPos.length === 3) {
+        setFocusRequest({
+          center: focusPos,
+          radius: 950,
+          level: visit.rng_crit?.level ?? visit.gt_crit?.level ?? visit.level,
+          area: visit.rng_crit?.area ?? visit.gt_crit?.area ?? visit.area,
+          seq: Date.now(),
+        });
+      }
+    },
+    [handleSelectStar, handleSelectStage, stageCatalog],
+  );
+
+  // Clicking an RNG Crit, GT Crit, 0f Manip, or RngLens pill (or 3D pin!) seeks & flies camera right to that spot!
+  const handleFocusGatePoint = useCallback(
+    ({ rom, visit, frame, level: lv, area: ar, pos, kind }) => {
+      const vd = venturiDataRef.current;
+      if (visit) setSelectedGateVisitKey(`${rom || gatesRomMode}:${visit.visit_idx}`);
+      pendingPushRef.current = true;
+      setPreviewPlaying(false);
+      setSelectedRun('');
+
+      if (rom !== 'us' && vd && frame != null) {
+        const byFrame = findStarForFrame(vd, frame);
+        const byId = visit?.venturi_star_id ? getStarById(vd, visit.venturi_star_id) : null;
+        const targetStar = byFrame || byId;
+        if (targetStar) {
+          setSelectedStarId(targetStar.id);
+          const clampedF = Math.max(targetStar.start_frame, Math.min(targetStar.end_frame, Math.round(frame)));
+          setActiveFrame(clampedF);
+          const matchSt = resolveStage(stageCatalog, { starId: targetStar.id, level: lv, area: ar });
+          if (matchSt) setSelectedStageId(matchSt.id);
+        }
+      } else {
+        const matchSt = resolveStage(stageCatalog, { level: lv, area: ar });
+        if (matchSt) setSelectedStageId(matchSt.id);
+      }
+
+      if (lv != null) {
+        userPickedLevelRef.current = true;
+        setLevelArea({ level: lv, area: ar ?? 1 });
+      }
+      if (Array.isArray(pos) && pos.length === 3) {
+        setFocusRequest({
+          center: pos,
+          radius: kind === 'rng_lens' ? 700 : 520,
+          level: lv,
+          area: ar ?? 1,
+          seq: Date.now(),
+        });
+      }
+      setLiveSeekSeq((s) => s + 1);
+    },
+    [gatesRomMode, stageCatalog],
+  );
+
+  const handleWatchGateVisit = useCallback(
+    ({ visit }) => {
+      if (!visit || !venturiData?.replay?.file || !onPlay) return;
+      const url = `${BASE}${venturiData.replay.file}`;
+      onPlay({
+        url,
+        start: Math.max(0, visit.entry_f),
+        land: visit.safe_land ?? 0,
+        version: 'jp',
+        title: `${visit.name} (f${visit.entry_f})`,
+        state: {
+          run: '',
+          atlas: selectedAtlasFile,
+          panel: 'gates',
+          star: visit.venturi_star_id,
+          level: visit.level,
+          area: visit.area,
+          frame: visit.entry_f,
+        },
+      });
+    },
+    [venturiData, selectedAtlasFile, onPlay],
+  );
 
   // Step to Previous / Next Lens first-entry inside the current star
   const handleStepLens = useCallback((dir) => {
@@ -1156,6 +1348,9 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
       viewportMode,
       mobileDrawerOpen,
       mobileTab,
+      bottomTab,
+      gatesRomMode,
+      routeGatesLoaded: Boolean(routeGatesData),
     };
   }, [
     selectedAtlasFile,
@@ -1177,6 +1372,9 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
     viewportMode,
     mobileDrawerOpen,
     mobileTab,
+    bottomTab,
+    gatesRomMode,
+    routeGatesData,
   ]);
 
   const decodedCellKey = useMemo(() => {
@@ -1816,6 +2014,8 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                 routeOverlay={routeOverlay}
                 romWarning={romWarningBanner}
                 romSeq={romSeq}
+                gateMarkers={gateMarkers}
+                onSelectGateMarker={handleFocusGatePoint}
                 isMobile
               />
             </div>
@@ -1826,6 +2026,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                   {[
                     ['lenses', `Lenses (${starLensMarkers.length || facetsInLevel.length})`],
                     ['stars', 'Stages'],
+                    ['gates', 'Gates'],
                     ['live', 'Live SM64'],
                     ['details', 'Details'],
                   ].map(([key, label]) => (
@@ -2015,6 +2216,21 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                     </>
                   )}
 
+                  {mobileTab === 'gates' && (
+                    <RouteGatesPanel
+                      data={routeGatesData}
+                      loading={routeGatesLoading}
+                      error={routeGatesErr}
+                      romMode={gatesRomMode}
+                      onRomModeChange={setGatesRomMode}
+                      activeStarId={selectedStar?.id}
+                      onSelectVisit={handleSelectGateVisit}
+                      onFocusPoint={handleFocusGatePoint}
+                      onWatchReplay={handleWatchGateVisit}
+                      compact
+                    />
+                  )}
+
                   {mobileTab === 'live' && (
                     <div className="venturi-mobile-live-wrap">
                       {venturiData?.replay?.file && selectedStar && effectiveFrame != null && (
@@ -2078,6 +2294,10 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                           <label className="oss2-check">
                             <input type="checkbox" checked={toggles.showLensMarkers !== false} onChange={(e) => setToggle('showLensMarkers', e.target.checked)} data-testid="toggle-lens-markers" />
                             Lens Beacons
+                          </label>
+                          <label className="oss2-check">
+                            <input type="checkbox" checked={toggles.showGateMarkers !== false} onChange={(e) => setToggle('showGateMarkers', e.target.checked)} data-testid="toggle-gate-markers" />
+                            Gate &amp; Manip Pins
                           </label>
                           <label className="oss2-check">
                             <input type="checkbox" checked={toggles.showLabels} onChange={(e) => setToggle('showLabels', e.target.checked)} data-testid="toggle-labels" />
@@ -2319,6 +2539,15 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                 <label className="oss2-check">
                   <input
                     type="checkbox"
+                    checked={toggles.showGateMarkers !== false}
+                    onChange={(e) => setToggle('showGateMarkers', e.target.checked)}
+                    data-testid="toggle-gate-markers"
+                  />
+                  Gate &amp; Manip Pins
+                </label>
+                <label className="oss2-check">
+                  <input
+                    type="checkbox"
                     checked={toggles.showLabels}
                     onChange={(e) => setToggle('showLabels', e.target.checked)}
                     data-testid="toggle-labels"
@@ -2549,34 +2778,111 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
             )}
           </aside>
 
-          {/* CENTER: Three.js 3D Viewport */}
-          <Oss2Map3D
-            level={levelArea?.level ?? 13}
-            area={levelArea?.area ?? 1}
-            cells={runData?.cells || []}
-            lineage={runData?.lineage || []}
-            facetsInLevel={facetsInLevel}
-            toggles={toggles}
-            geomMode={geomMode}
-            onCycleGeom={cycleGeom}
-            onFit={() => setFitSeq((s) => s + 1)}
-            selectedFacetId={selectedFacetId}
-            selectedCell={selectedCell}
-            onSelectFacet={handleSelectFacet}
-            onSelectCell={handleSelectCell}
-            focusRequest={focusRequest}
-            fitSeq={fitSeq}
-            stageNameById={stageNameById}
-            selectedStar={selectedStar}
-            starRouteSegments={starRouteSegments}
-            unionRoutes={unionRoutes}
-            starLensMarkers={displayedLensMarkers}
-            activeSample={activeSample}
-            onJumpLens={handleJumpLensFirstEntry}
-            routeOverlay={routeOverlay}
-            romWarning={romWarningBanner}
-            romSeq={romSeq}
-          />
+          {/* CENTER: Three.js 3D Viewport + Docked Tabs directly underneath (Routes & Gates) */}
+          <div className="venturi-center-col">
+            <div className="venturi-center-map">
+              <Oss2Map3D
+                level={levelArea?.level ?? 13}
+                area={levelArea?.area ?? 1}
+                cells={runData?.cells || []}
+                lineage={runData?.lineage || []}
+                facetsInLevel={facetsInLevel}
+                toggles={toggles}
+                geomMode={geomMode}
+                onCycleGeom={cycleGeom}
+                onFit={() => setFitSeq((s) => s + 1)}
+                selectedFacetId={selectedFacetId}
+                selectedCell={selectedCell}
+                onSelectFacet={handleSelectFacet}
+                onSelectCell={handleSelectCell}
+                focusRequest={focusRequest}
+                fitSeq={fitSeq}
+                stageNameById={stageNameById}
+                selectedStar={selectedStar}
+                starRouteSegments={starRouteSegments}
+                unionRoutes={unionRoutes}
+                starLensMarkers={displayedLensMarkers}
+                activeSample={activeSample}
+                onJumpLens={handleJumpLensFirstEntry}
+                routeOverlay={routeOverlay}
+                romWarning={romWarningBanner}
+                romSeq={romSeq}
+                gateMarkers={gateMarkers}
+                onSelectGateMarker={handleFocusGatePoint}
+              />
+            </div>
+
+            {!selectedRun && (
+              <section
+                className={`venturi-bottom-dock${bottomTab === 'gates' ? (gatesExpanded ? ' is-tall' : ' is-open') : ''}`}
+                aria-label="3D Route Viewer bottom tabs"
+              >
+                <div className="venturi-dock-bar" role="tablist">
+                  <button
+                    role="tab"
+                    aria-selected={bottomTab === 'closed'}
+                    className={`venturi-dock-tab${bottomTab === 'closed' ? ' active' : ''}`}
+                    data-testid="dock-tab-3d"
+                    onClick={() => {
+                      pendingPushRef.current = true;
+                      setBottomTab('closed');
+                    }}
+                  >
+                    🌐 3D Full Height
+                  </button>
+                  <button
+                    role="tab"
+                    aria-selected={bottomTab === 'gates'}
+                    className={`venturi-dock-tab${bottomTab === 'gates' ? ' active' : ''}`}
+                    data-testid="dock-tab-gates"
+                    onClick={() => {
+                      pendingPushRef.current = true;
+                      setBottomTab((t) => (t === 'gates' ? 'closed' : 'gates'));
+                    }}
+                  >
+                    🧭 Routes &amp; Gates (US / JP)
+                    {routeGatesData?.jp?.summary && (
+                      <span className="venturi-dock-badge">
+                        {routeGatesData.jp.summary.rng_gates} RNG · {routeGatesData.jp.summary.gt_gates} GT · {routeGatesData.jp.summary.invariant_visits} Inv
+                      </span>
+                    )}
+                  </button>
+                  <div className="oss2-spacer" />
+                  {gateMarkers && (
+                    <span className="oss2-muted oss2-mono" style={{ fontSize: 10.5, whiteSpace: 'nowrap' }}>
+                      In L{levelArea?.level}A{levelArea?.area}: 🔴{gateMarkers.rngCrits.length} · 🟠{gateMarkers.gtCrits.length} · 🟢{gateMarkers.manipSpots.length}
+                    </span>
+                  )}
+                  {bottomTab === 'gates' && (
+                    <button
+                      className="oss2-btn"
+                      style={{ padding: '2px 7px', fontSize: 10.5 }}
+                      onClick={() => setGatesExpanded((v) => !v)}
+                      title={gatesExpanded ? 'Restore split height' : 'Expand Routes & Gates drawer'}
+                    >
+                      {gatesExpanded ? '▾ Half' : '▴ Tall'}
+                    </button>
+                  )}
+                </div>
+
+                {bottomTab === 'gates' && (
+                  <div className="venturi-dock-body">
+                    <RouteGatesPanel
+                      data={routeGatesData}
+                      loading={routeGatesLoading}
+                      error={routeGatesErr}
+                      romMode={gatesRomMode}
+                      onRomModeChange={setGatesRomMode}
+                      activeStarId={selectedStar?.id}
+                      onSelectVisit={handleSelectGateVisit}
+                      onFocusPoint={handleFocusGatePoint}
+                      onWatchReplay={handleWatchGateVisit}
+                    />
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
 
           {/* RIGHT PANEL: Lens Inspector + Lenses Hit in Star + Lenses in Area */}
           <aside className="oss2-panel right">

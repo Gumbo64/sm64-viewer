@@ -10,6 +10,7 @@ export const VENTURI_DEFAULT_STAR = 'THI:100c';
 export const VENTURI_SETTINGS_KEY = 'sm64-viewer:venturi-settings-v3';
 
 let venturiDataPromise = null;
+let routeGatesPromise = null;
 
 /** Fetch and cache the Frame-0 verified 120-star trajectory + Lens first-entry dataset. */
 export function fetchVenturiData({ signal } = {}) {
@@ -25,6 +26,25 @@ export function fetchVenturiData({ signal } = {}) {
       });
   }
   return venturiDataPromise.then((d) => {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    return d;
+  });
+}
+
+/** Fetch and cache the Frame-0 empirical US & JP Routes & Gates dataset (RNG/GT crits, 0f manip spots, RngLens). */
+export function fetchRouteGates({ signal } = {}) {
+  if (!routeGatesPromise) {
+    routeGatesPromise = fetch(`${BASE}venturi/route_gates.json`)
+      .then((r) => {
+        if (!r.ok) throw new Error(`Route gates dataset HTTP ${r.status}`);
+        return r.json();
+      })
+      .catch((e) => {
+        routeGatesPromise = null;
+        throw e;
+      });
+  }
+  return routeGatesPromise.then((d) => {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     return d;
   });
@@ -557,11 +577,13 @@ export function readVenturiUrlState(search) {
   const run = rawRun && rawRun !== '1' ? rawRun : '';
   const lensRaw = q.get('lens') ?? q.get('facet');
   const frameRaw = q.get('frame');
+  const panelRaw = q.get('panel') || (q.has('gates') ? 'gates' : undefined);
   return {
     rootKey,
     run,
     atlas: q.get('atlas') || undefined,
     page: q.get('page') === 'explorer' ? 'explorer' : 'live3d',
+    panel: panelRaw === 'gates' ? 'gates' : undefined,
     stage: q.get('stage') || undefined,
     star: q.get('star') || undefined,
     level: q.get('level') != null && q.get('level') !== '' ? Number(q.get('level')) : undefined,
@@ -579,6 +601,7 @@ export function buildVenturiQuery(s, rootKey = 'venturi') {
     [key]: hasRun ? s.run : '1',
     atlas: !hasRun && s.atlas && s.atlas !== VENTURI_DEFAULT_ATLAS ? s.atlas : undefined,
     page: s.page === 'explorer' ? 'explorer' : undefined,
+    panel: s.panel === 'gates' ? 'gates' : undefined,
     stage: !hasRun && s.stage ? s.stage : undefined,
     star: !hasRun && s.star ? s.star : undefined,
     level: s.level != null ? String(s.level) : undefined,
