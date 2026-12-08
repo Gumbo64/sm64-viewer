@@ -45,18 +45,29 @@ import shutil
 import time
 from pathlib import Path
 
-OSS2_ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
-sys.path.insert(0, str(OSS2_ROOT / "tools"))
-sys.path.insert(0, str(OSS2_ROOT / "tools" / "jp_port"))
+VENTURI_ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
+OSS2_ROOT = VENTURI_ROOT
+sys.path.insert(0, str(VENTURI_ROOT / "tools"))
+sys.path.insert(0, str(VENTURI_ROOT / "tools" / "jp_port"))
 
-from oss2_cli import (  # noqa: E402
-    Emu,
-    HUB_LEVELS,
-    LEVEL_NAMES,
-    MAIN_COURSE_LEVELS,
-    load_power_on_movie,
-    next_save_bits,
-)
+try:
+    from venturi_cli import (  # noqa: E402
+        Emu,
+        HUB_LEVELS,
+        LEVEL_NAMES,
+        MAIN_COURSE_LEVELS,
+        load_power_on_movie,
+        next_save_bits,
+    )
+except ImportError:
+    from oss2_cli import (  # noqa: E402
+        Emu,
+        HUB_LEVELS,
+        LEVEL_NAMES,
+        MAIN_COURSE_LEVELS,
+        load_power_on_movie,
+        next_save_bits,
+    )
 import jp_core as jc  # noqa: E402
 
 VIEWER_ROOT = Path(__file__).resolve().parent.parent
@@ -249,40 +260,56 @@ def load_jp_behaviours() -> dict[str, int]:
 
 
 def load_viz_server():
-    path = OSS2_ROOT / "oss2" / "tools" / "oss2_viz_server.py"
-    spec = importlib.util.spec_from_file_location("oss2_viz_server", str(path))
+    path = VENTURI_ROOT / "engine" / "tools" / "venturi_viz_server.py"
+    if not path.exists():
+        path = VENTURI_ROOT / "oss2" / "tools" / "oss2_viz_server.py"
+    spec = importlib.util.spec_from_file_location("venturi_viz_server", str(path))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-def refresh_static_star120(atlas_file: str = DEFAULT_ATLAS_FILE):
-    """Regenerate public/oss2/atlases/star120_jp.json and update public/oss2/index.json."""
+def refresh_static_atlases(atlas_files: list[str]):
+    """Regenerate public/oss2/atlases/<atlas> for star120_jp.json & star120_us.json and update index.json."""
     srv = load_viz_server()
-    payload = srv.get_atlas_payload(atlas_file=atlas_file)
-    if payload.get("error"):
-        raise RuntimeError(f"get_atlas_payload({atlas_file}) error: {payload['error']}")
-    out_path = OSS2_STATIC_DIR / "atlases" / atlas_file
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, separators=(",", ":"), allow_nan=False, default=lambda o: None)
-
     all_meta = {a["filename"]: a for a in srv.list_atlases()}
-    meta = dict(all_meta[atlas_file])
-    meta.pop("mtime", None)
-    meta["version"] = (meta.get("params") or {}).get("version")
-    meta.pop("params", None)
-    meta["featured"] = True
-
     idx_path = OSS2_STATIC_DIR / "index.json"
     idx = json.loads(idx_path.read_text(encoding="utf-8"))
     idx["generated"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    atlases = [a for a in idx.get("atlases", []) if a.get("filename") != atlas_file]
-    atlases.insert(0, meta)
-    idx["atlases"] = atlases
+    atlases = [a for a in idx.get("atlases", []) if a.get("filename") not in set(atlas_files)]
+
+    payloads = {}
+    new_metas = []
+    for atlas_file in atlas_files:
+        if atlas_file not in all_meta:
+            print(f"[atlas] WARN: {atlas_file} not found in venturi_viz_server.list_atlases(); skipping")
+            continue
+        payload = srv.get_atlas_payload(atlas_file=atlas_file)
+        if payload.get("error"):
+            raise RuntimeError(f"get_atlas_payload({atlas_file}) error: {payload['error']}")
+        # Preserve backwards-compatible total_facets alongside total_lenses
+        gc = payload.get("global_config")
+        if isinstance(gc, dict) and "total_lenses" in gc and "total_facets" not in gc:
+            gc["total_facets"] = gc["total_lenses"]
+        out_path = OSS2_STATIC_DIR / "atlases" / atlas_file
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(out_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, separators=(",", ":"), allow_nan=False, default=lambda o: None)
+
+        meta = dict(all_meta[atlas_file])
+        meta.pop("mtime", None)
+        meta["version"] = (meta.get("params") or {}).get("version")
+        meta.pop("params", None)
+        if "lenses_count" in meta and "facets_count" not in meta:
+            meta["facets_count"] = meta["lenses_count"]
+        meta["featured"] = True
+        new_metas.append(meta)
+        payloads[atlas_file] = payload
+        print(f"[atlas] refreshed {atlas_file}: {meta['stages_count']} stages / {meta['facets_count']} lenses")
+
+    idx["atlases"] = new_metas + atlases
     idx_path.write_text(json.dumps(idx, separators=(",", ":")), encoding="utf-8")
-    print(f"[atlas] refreshed {atlas_file}: {meta['stages_count']} stages / {meta['facets_count']} lenses")
-    return payload
+    return payloads
 
 
 def dist3(a, b):
@@ -775,8 +802,12 @@ def main():
     if not master_path.exists():
         sys.exit(f"master .m64 not found: {master_path}")
 
-    # 1. Refresh static star120_jp.json atlas payload
-    atlas_payload = refresh_static_star120(args.atlas)
+    # 1. Refresh static star120_jp.json & star120_us.json atlas payloads
+    atlas_list = [args.atlas]
+    if "star120_us.json" not in atlas_list:
+        atlas_list.append("star120_us.json")
+    payloads = refresh_static_atlases(atlas_list)
+    atlas_payload = payloads[args.atlas]
     bhv_map = load_jp_behaviours()
     nodes, ctx = compile_atlas_nodes(atlas_payload["atlas"], bhv_map)
     print(f"[atlas] compiled {len(nodes)} nodes ({len(bhv_map)} JP behaviors)")
@@ -960,10 +991,25 @@ def main():
 
         # Determine exact visit start/end frames inside the course (or hub window for Castle secret stars)
         if first_ev["level"] in HUB_LEVELS:
-            # Castle Toad / MIPS star: window from previous star exit (or 450f before) to star frame + 30
+            # Castle Toad / MIPS star: stay strictly inside the hub (level, area) where the star is collected
             prev_end = visits[-1]["end_frame"] if visits else 1
-            v_start = max(prev_end, first_ev["frame"] - 600)
-            v_end = min(n_frames, last_ev["frame"] + 30)
+            lo_bound = max(prev_end, first_ev["frame"] - 600)
+            k = first_ev["frame"] - 1
+            while (
+                k > lo_bound
+                and frames_data[k - 1][1] == first_ev["level"]
+                and frames_data[k - 1][2] == first_ev["area"]
+            ):
+                k -= 1
+            v_start = k + 1
+            e = last_ev["frame"]
+            while (
+                e < min(n_frames, last_ev["frame"] + 30)
+                and frames_data[e][1] == last_ev["level"]
+                and frames_data[e][2] == last_ev["area"]
+            ):
+                e += 1
+            v_end = e
             safe_land = max(0, v_start - 10)
         else:
             # Walk backward from first_ev['frame'] to find the first frame in this course
@@ -1011,13 +1057,21 @@ def main():
         else:
             short_title = f"#{star_nums[0]}-{star_nums[-1]} {course}: " + " + ".join(star_names)
 
-        # Find all distinct (level, area) pairs visited in order
+        # Find all distinct (level, area) pairs visited in order + star count span
         areas_seen = []
+        v_min_stars = 999
+        v_max_stars = 0
         for idx_f in range(v_start - 1, min(v_end, len(frames_data))):
             fd = frames_data[idx_f]
             la = (fd[1], fd[2])
             if la not in areas_seen and fd[1] != 1:
                 areas_seen.append(la)
+            if fd[7] < v_min_stars:
+                v_min_stars = fd[7]
+            if fd[7] > v_max_stars:
+                v_max_stars = fd[7]
+        if v_min_stars > v_max_stars:
+            v_min_stars = v_max_stars = 0
         primary_level, primary_area = areas_seen[0] if areas_seen else (first_ev["level"], first_ev["area"])
 
         visits.append({
@@ -1026,7 +1080,10 @@ def main():
             "course_name": COURSE_FULL_NAMES.get(course, course),
             "title": short_title,
             "is_100c": has_100c,
+            "is_hub": False,
             "star_nums": star_nums,
+            "min_stars": v_min_stars,
+            "max_stars": v_max_stars,
             "stars": [
                 {
                     "num": g["star_num"],
@@ -1049,10 +1106,144 @@ def main():
         })
         i += 1
 
-    # 4. Compute exact per-Lens first-entry frames (global + per-visit)
-    # Build frame -> visit_id lookup
-    frame_to_visit = {}
+    # 3b. Extract Hub / Castle / Bowser / Non-Star Transit Passes!
+    # Every contiguous span outside star visits (CastleGrounds, Lobby, Courtyard,
+    # Basement, Upstairs, VCutM SBLJ, Bowser2 Key 2 fight, etc.) becomes a real
+    # selectable pass with exact trajectories, star-count window, and Lens hits!
+    covered_frames = set()
     for v in visits:
+        for ff in range(v["start_frame"], v["end_frame"] + 1):
+            covered_frames.add(ff)
+
+    HUB_AREA_META = {
+        (16, 1): ("CG", "Castle Grounds"),
+        (6, 1): ("LOBBY", "Castle Lobby"),
+        (6, 2): ("UPSTAIRS", "Castle Upstairs"),
+        (6, 3): ("BASEMENT", "Castle Basement"),
+        (26, 1): ("COURTYARD", "Castle Courtyard"),
+        (30, 1): ("BOWSER1", "Bowser 1"),
+        (33, 1): ("BOWSER2", "Bowser 2"),
+        (34, 1): ("BOWSER3", "Bowser 3"),
+        (18, 1): ("VCUTM_SBLJ", "VCutM SBLJ"),
+    }
+
+    def short_visit_label(v):
+        if v["course"] == "GRAND":
+            return "Grand Star"
+        nums = v["star_nums"]
+        tag = f"#{nums[0]}" if len(nums) == 1 else f"#{nums[0]}-{nums[-1]}"
+        return f"{tag} {v['course']}" + (" 100c" if v["is_100c"] else "")
+
+    TRANSIT_LEVELS = set(HUB_LEVELS) | {30, 33, 34}
+    raw_passes = []
+    cur_pass = None
+    for fd in frames_data:
+        f_num, lv, ar = fd[0], fd[1], fd[2]
+        is_transit = (lv in TRANSIT_LEVELS) or (lv == 18 and fd[7] >= 33)
+        if f_num in covered_frames or not is_transit or fd[11] or fd[10] == 0x1300:
+            if cur_pass is not None:
+                raw_passes.append(cur_pass)
+                cur_pass = None
+            continue
+        # Skip pre-title / boot frames before Mario spawns in Castle Grounds (x=0,y=0,z=0 action=0)
+        if f_num < 120 and fd[3] == 0 and fd[4] == 0 and fd[5] == 0:
+            continue
+        if (
+            cur_pass is None
+            or cur_pass["level"] != lv
+            or cur_pass["area"] != ar
+            or (f_num - cur_pass["end_frame"]) > 15
+        ):
+            if cur_pass is not None:
+                raw_passes.append(cur_pass)
+            cur_pass = {
+                "level": lv,
+                "area": ar,
+                "start_frame": f_num,
+                "end_frame": f_num,
+                "min_stars": fd[7],
+                "max_stars": fd[7],
+                "count": 1,
+            }
+        else:
+            cur_pass["end_frame"] = f_num
+            if fd[7] < cur_pass["min_stars"]:
+                cur_pass["min_stars"] = fd[7]
+            if fd[7] > cur_pass["max_stars"]:
+                cur_pass["max_stars"] = fd[7]
+            cur_pass["count"] += 1
+    if cur_pass is not None:
+        raw_passes.append(cur_pass)
+
+    hub_passes = []
+    pass_counter: dict[str, int] = {}
+    for rp in raw_passes:
+        if rp["count"] < 5:
+            continue
+        lv, ar = rp["level"], rp["area"]
+        ps, pe = rp["start_frame"], rp["end_frame"]
+        code, area_label = HUB_AREA_META.get((lv, ar), (LEVEL_NAMES.get(lv, f"L{lv}"), LEVEL_NAMES.get(lv, f"L{lv}")))
+        pass_counter[code] = pass_counter.get(code, 0) + 1
+        p_idx = pass_counter[code]
+        pass_id = f"HUB:{code}:{p_idx}"
+
+        # Identify neighboring star visits for intuitive human-readable title
+        prev_v = None
+        next_v = None
+        for v in visits:
+            if v["end_frame"] <= ps:
+                prev_v = v
+            elif v["start_frame"] >= pe and next_v is None:
+                next_v = v
+                break
+
+        st_tag = f"★{rp['min_stars']}" if rp["min_stars"] == rp["max_stars"] else f"★{rp['min_stars']}–{rp['max_stars']}"
+        if lv == 33:
+            title = f"Bowser 2 · Key 2 Fight ({st_tag})"
+        elif lv == 18 and rp["min_stars"] >= 33:
+            title = f"VCutM SBLJ · Basement Skip ({st_tag})"
+        elif prev_v is None and next_v is not None:
+            title = f"{area_label} · Boot → {short_visit_label(next_v)} ({st_tag})"
+        elif prev_v is not None and next_v is not None:
+            title = f"{area_label} · {short_visit_label(prev_v)} → {short_visit_label(next_v)} ({st_tag})"
+        elif prev_v is not None:
+            title = f"{area_label} · After {short_visit_label(prev_v)} ({st_tag})"
+        else:
+            title = f"{area_label} · Pass #{p_idx} ({st_tag})"
+
+        # Safe land checkpoint for live WASM seek
+        sl = max(0, ps - 10)
+        for back in range(ps - 1, max(0, ps - 600), -1):
+            if frames_data[back][1] in HUB_LEVELS and frames_data[back][9]:
+                sl = frames_data[back][0]
+                break
+
+        hub_passes.append({
+            "id": pass_id,
+            "course": code,
+            "course_name": area_label,
+            "title": title,
+            "is_100c": False,
+            "is_hub": True,
+            "star_nums": [],
+            "min_stars": rp["min_stars"],
+            "max_stars": rp["max_stars"],
+            "stars": [],
+            "level": lv,
+            "area": ar,
+            "areas": [[lv, ar]],
+            "start_frame": ps,
+            "end_frame": pe,
+            "safe_land": sl,
+            "duration": pe - ps + 1,
+        })
+
+    all_entries = visits + hub_passes
+    print(f"[passes] extracted {len(hub_passes)} hub/castle/Bowser transit passes alongside {len(visits)} star visits")
+
+    # 4. Compute exact per-Lens first-entry frames (global + per-visit + per-hub-pass)
+    frame_to_visit = {}
+    for v in all_entries:
         for ff in range(v["start_frame"], v["end_frame"] + 1):
             frame_to_visit[ff] = v["id"]
 
@@ -1071,7 +1262,7 @@ def main():
         critical_frames.add(g0[0])
 
         per_star = {}
-        for v in visits:
+        for v in all_entries:
             vs, ve = v["start_frame"], v["end_frame"]
             # Find earliest frame in any interval overlapping [vs, ve]
             best_f = None
@@ -1113,14 +1304,16 @@ def main():
             "by_star": per_star,
         }
 
-    # 5. Build disjoint per-star trajectory segments!
+    # 5. Build disjoint per-star and per-hub-pass trajectory segments!
     # Break segment whenever (level, area) changes OR single-frame 3D distance > 500u.
     stride = max(1, args.stride)
+    hub_stride = max(stride, 3)
     total_pts = 0
     total_segs = 0
-    for v in visits:
+    for v in all_entries:
         vs, ve = v["start_frame"], v["end_frame"]
-        star_frames = {s["frame"] for s in v["stars"]}
+        star_frames = {s["frame"] for s in v.get("stars") or []}
+        v_stride = hub_stride if v.get("is_hub") else stride
         segs = []
         cur = None
         prev_fd = None
@@ -1157,7 +1350,7 @@ def main():
                     ff == ve
                     or ff in star_frames
                     or ff in critical_frames
-                    or ((ff - vs) % stride == 0)
+                    or ((ff - vs) % v_stride == 0)
                 )
 
             if must_keep:
@@ -1178,6 +1371,9 @@ def main():
         total_segs += len(segs)
         total_pts += sum(len(s["pts"]) // 6 for s in segs)
 
+    # Drop any hub pass that yielded 0 segments
+    hub_passes = [p for p in hub_passes if p.get("segments")]
+
     default_star = "THI:100c" if any(v["id"] == "THI:100c" for v in visits) else visits[0]["id"]
 
     out_obj = {
@@ -1195,6 +1391,7 @@ def main():
         "default_star": default_star,
         "stride": stride,
         "stars": visits,
+        "hub_passes": hub_passes,
         "lens_hits": lens_hits,
     }
 
@@ -1205,7 +1402,7 @@ def main():
     size_mb = len(out_text.encode("utf-8")) / (1024 * 1024)
 
     print(f"\n[venturi] wrote {out_path} ({size_mb:.2f} MB)")
-    print(f"[venturi] visits={len(visits)} segments={total_segs} pts={total_pts:,} lenses_hit={hit_count}/{len(nodes)}")
+    print(f"[venturi] visits={len(visits)} hub_passes={len(hub_passes)} segments={total_segs} pts={total_pts:,} lenses_hit={hit_count}/{len(nodes)}")
 
     # Print THI:100c summary for verification
     thi = next((v for v in visits if v["id"] == "THI:100c"), None)

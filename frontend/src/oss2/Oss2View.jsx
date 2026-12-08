@@ -257,7 +257,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
         if (ac.signal.aborted) return;
         setVenturiData(d);
         setVenturiErr(null);
-        const initStar = getStarById(d, state?.star || VENTURI_DEFAULT_STAR);
+        const initStar = getStarById(d, state?.star || VENTURI_DEFAULT_STAR, { fallback: true });
         if (initStar) {
           setSelectedStarId(initStar.id);
           const initF =
@@ -324,7 +324,11 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
       setSelectedFacetId(next.lens ?? null);
 
       const vd = venturiDataRef.current;
-      const starObj = vd ? getStarById(vd, next.star || VENTURI_DEFAULT_STAR) : null;
+      const starObj = vd
+        ? getStarById(vd, next.star !== undefined ? next.star : next.stage ? '' : VENTURI_DEFAULT_STAR, {
+            fallback: !next.stage,
+          })
+        : null;
       if (starObj) {
         setSelectedStarId(starObj.id);
         const targetF = next.frame != null
@@ -338,8 +342,8 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
         });
         setLiveSeekSeq((s) => s + 1);
       } else {
-        if (next.star) setSelectedStarId(next.star);
-        if (next.frame != null) setActiveFrame(next.frame);
+        setSelectedStarId(next.star || '');
+        setActiveFrame(next.frame ?? null);
         if (next.level != null) setLevelArea({ level: next.level, area: next.area ?? 1 });
       }
     };
@@ -550,7 +554,36 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
     return () => ac.abort();
   }, [selectedCell, selectedRun]);
 
-  // Derived Venturi Best-Run Star state
+  // Flatten Atlas tree & build Stage -> Filtered Stars/Passes catalog
+  const flatAtlas = useMemo(() => flattenAtlas(atlasPayload?.atlas), [atlasPayload?.atlas]);
+
+  const stageCatalog = useMemo(
+    () => buildStageCatalog(atlasPayload?.atlas, venturiData),
+    [atlasPayload?.atlas, venturiData],
+  );
+
+  const selectedStage = useMemo(() => {
+    if (!stageCatalog.length) return null;
+    return (
+      resolveStage(stageCatalog, {
+        stageId: selectedStageId,
+        starId: selectedStarId,
+        level: levelArea?.level,
+        area: levelArea?.area,
+      }) || pickDefaultStageForAtlas(stageCatalog, selectedAtlasFile)
+    );
+  }, [stageCatalog, selectedStageId, selectedStarId, levelArea?.level, levelArea?.area, selectedAtlasFile]);
+
+  const starsForStage = useMemo(() => selectedStage?.stars || [], [selectedStage]);
+  const stageEntryIds = useMemo(() => new Set(starsForStage.map((s) => s.id)), [starsForStage]);
+
+  const stageNameById = useMemo(() => {
+    const m = new Map();
+    for (const s of flatAtlas.stages) m.set(s.id, s.name);
+    return m;
+  }, [flatAtlas.stages]);
+
+  // Derived Venturi Best-Run Star/Pass state (supports both star visits & hub/castle/Bowser transit passes!)
   const selectedStar = useMemo(
     () => (selectedRun ? null : getStarById(venturiData, selectedStarId)),
     [selectedRun, venturiData, selectedStarId],
@@ -568,13 +601,15 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
 
   const unionRoutes = useMemo(() => {
     if (!toggles.unionAll || selectedRun || !venturiData || !levelArea) return [];
-    return getUnionRoutesForArea(venturiData, levelArea.level, levelArea.area);
-  }, [toggles.unionAll, selectedRun, venturiData, levelArea]);
+    return getUnionRoutesForArea(venturiData, levelArea.level, levelArea.area, selectedStage);
+  }, [toggles.unionAll, selectedRun, venturiData, levelArea, selectedStage]);
 
   const unionLenses = useMemo(() => {
     if (!toggles.unionAll || selectedRun || !venturiData || !levelArea) return [];
-    return getUnionLensesForArea(venturiData, levelArea.level, levelArea.area);
-  }, [toggles.unionAll, selectedRun, venturiData, levelArea]);
+    return getUnionLensesForArea(venturiData, levelArea.level, levelArea.area, {
+      allowedEntryIds: stageEntryIds,
+    });
+  }, [toggles.unionAll, selectedRun, venturiData, levelArea, stageEntryIds]);
 
   const displayedLensMarkers = toggles.unionAll ? unionLenses : starLensMarkers;
 
@@ -622,34 +657,6 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [previewPlaying, livePrefs.showLivePlayer, livePrefs.liveSpeed, selectedStar]);
-
-  // Flatten Atlas tree & build Stage -> Filtered Stars catalog
-  const flatAtlas = useMemo(() => flattenAtlas(atlasPayload?.atlas), [atlasPayload?.atlas]);
-
-  const stageCatalog = useMemo(
-    () => buildStageCatalog(atlasPayload?.atlas, venturiData),
-    [atlasPayload?.atlas, venturiData],
-  );
-
-  const selectedStage = useMemo(() => {
-    if (!stageCatalog.length) return null;
-    return (
-      resolveStage(stageCatalog, {
-        stageId: selectedStageId,
-        starId: selectedStarId,
-        level: levelArea?.level,
-        area: levelArea?.area,
-      }) || pickDefaultStageForAtlas(stageCatalog, selectedAtlasFile)
-    );
-  }, [stageCatalog, selectedStageId, selectedStarId, levelArea?.level, levelArea?.area, selectedAtlasFile]);
-
-  const starsForStage = useMemo(() => selectedStage?.stars || [], [selectedStage]);
-
-  const stageNameById = useMemo(() => {
-    const m = new Map();
-    for (const s of flatAtlas.stages) m.set(s.id, s.name);
-    return m;
-  }, [flatAtlas.stages]);
 
   // Whenever the user flicks to a new Atlas in the top bar (or loaded Atlas doesn't contain selectedStageId),
   // auto-jump cleanly to that Atlas's default valid Stage + matching Star (zero stranded stage!).
@@ -1247,7 +1254,42 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
         </button>
       </div>
     </div>
+  ) : !selectedRun && selectedStage ? (
+    <div
+      className={`venturi-timeline-overlay${isMobile ? ' is-mobile' : ''}${isMobileLandscape ? ' is-landscape' : ''}`}
+      data-testid="venturi-empty-stage-note"
+    >
+      <div className="venturi-timeline-card venturi-empty-stage-card">
+        <span>
+          <b style={{ color: '#f8fafc' }}>{selectedStage.name}</b>{' '}
+          <span className="oss2-muted">
+            ({formatLevelArea(selectedStage.level, selectedStage.area)}) — no pass in JP 120★ master; showing 3D level &amp;{' '}
+            {facetsInLevel.length} {facetsInLevel.length === 1 ? 'Lens' : 'Lenses'}.
+          </span>
+        </span>
+      </div>
+    </div>
   ) : null;
+
+  // Compact union route legend (cap at 10 chips so busy hub stages like Lobby/Upstairs stay sleek)
+  const MAX_UNION_CHIPS = isMobile ? 6 : 10;
+  const visibleUnionLegend = useMemo(() => {
+    if (!unionRoutes.length) return { chips: [], hidden: 0 };
+    if (unionRoutes.length <= MAX_UNION_CHIPS) return { chips: unionRoutes, hidden: 0 };
+    const chips = unionRoutes.slice(0, MAX_UNION_CHIPS);
+    if (selectedStar && !chips.some((r) => r.starId === selectedStar.id)) {
+      const act = unionRoutes.find((r) => r.starId === selectedStar.id);
+      if (act) chips[chips.length - 1] = act;
+    }
+    return { chips, hidden: unionRoutes.length - chips.length };
+  }, [unionRoutes, selectedStar, MAX_UNION_CHIPS]);
+
+  const formatStageBadge = (st) => {
+    if (st.starCount > 0 && st.passCount > 0) return `${st.starCount}★ + ${st.passCount}p`;
+    if (st.starCount > 0) return `${st.starCount}★`;
+    if (st.passCount > 0) return `${st.passCount} ${st.passCount === 1 ? 'pass' : 'passes'}`;
+    return '0 passes';
+  };
 
   // Build on-canvas Time-Color Legend + Interactive Frame Scrubber overlay for 3D viewport
   const routeOverlay = selectedStar && effectiveFrame != null ? (
@@ -1463,7 +1505,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
           <div className="venturi-tl-bottom">
             {toggles.unionAll && unionRoutes.length > 0 ? (
               <div className="venturi-union-legend" data-testid="venturi-union-legend">
-                {unionRoutes.map((rt) => (
+                {visibleUnionLegend.chips.map((rt) => (
                   <button
                     key={rt.starId}
                     className={`venturi-union-chip${rt.starId === selectedStar?.id ? ' active' : ''}`}
@@ -1475,6 +1517,14 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                     <span>{rt.starId}</span>
                   </button>
                 ))}
+                {visibleUnionLegend.hidden > 0 && (
+                  <span
+                    className="venturi-union-chip venturi-union-more"
+                    title={`All ${unionRoutes.length} routes rendered in 3D — pick any from the Pass dropdown`}
+                  >
+                    +{visibleUnionLegend.hidden} more ({unionRoutes.length} total)
+                  </span>
+                )}
               </div>
             ) : (
               <div className="venturi-legend-bar">
@@ -1511,6 +1561,21 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
             )}
           </div>
         )}
+      </div>
+    </div>
+  ) : !selectedRun && selectedStage ? (
+    <div
+      className={`venturi-timeline-overlay${isMobile ? ' is-mobile' : ''}${isMobileLandscape ? ' is-landscape' : ''}`}
+      data-testid="venturi-empty-stage-note"
+    >
+      <div className="venturi-timeline-card venturi-empty-stage-card">
+        <span>
+          <b style={{ color: '#f8fafc' }}>{selectedStage.name}</b>{' '}
+          <span className="oss2-muted">
+            ({formatLevelArea(selectedStage.level, selectedStage.area)}) — no pass in JP 120★ master; showing 3D level &amp;{' '}
+            {facetsInLevel.length} {facetsInLevel.length === 1 ? 'Lens' : 'Lenses'}.
+          </span>
+        </span>
       </div>
     </div>
   ) : null;
@@ -1780,11 +1845,11 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                 <div className="venturi-mobile-drawer-body">
                   {mobileTab === 'lenses' && (
                     <>
-                      {!selectedRun && selectedStar && displayedLensMarkers.length > 0 && (
+                      {!selectedRun && (selectedStar || toggles.unionAll) && displayedLensMarkers.length > 0 && (
                         <div className="oss2-card" data-testid="venturi-star-lenses">
                           <div className="oss2-card-title">
                             {toggles.unionAll
-                              ? `🌈 All Lenses in L${levelArea?.level} A${levelArea?.area} (${displayedLensMarkers.length})`
+                              ? `🌈 All Lenses in ${selectedStage?.name || `L${levelArea?.level} A${levelArea?.area}`} (${displayedLensMarkers.length})`
                               : `⚡ Lenses Hit in ${selectedStar.id} (${displayedLensMarkers.length})`}
                           </div>
                           <div className="oss2-facet-list venturi-mobile-list">
@@ -1875,14 +1940,14 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                           >
                             {stageCatalog.map((st) => (
                               <option key={st.id} value={st.id}>
-                                {st.name} · L{st.level} A{st.area} ({st.stars.length}★)
+                                {st.name} · L{st.level} A{st.area} ({formatStageBadge(st)})
                               </option>
                             ))}
                           </select>
                           <input
                             className="oss2-input"
                             type="search"
-                            placeholder="Filter stages (e.g. THI, BoB, BBH)…"
+                            placeholder="Filter stages (e.g. THI, Lobby, BoB)…"
                             value={stageSearch}
                             onChange={(e) => setStageSearch(e.target.value)}
                           />
@@ -1895,14 +1960,14 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                                   onClick={() => handleSelectStage(st.id)}
                                 >
                                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{st.name}</span>
-                                  <span className="oss2-level-meta"><b>{st.stars.length}★</b></span>
+                                  <span className="oss2-level-meta"><b>{formatStageBadge(st)}</b></span>
                                 </button>
                               ))}
                             </div>
                           )}
 
                           <div className="oss2-subhead" style={{ marginTop: 4 }}>
-                            2. Star in {selectedStage?.name || 'Stage'} ({starsForStage.length})
+                            2. {selectedStage?.starCount === 0 && selectedStage?.passCount > 0 ? 'Pass' : 'Star / Pass'} in {selectedStage?.name || 'Stage'} ({starsForStage.length})
                           </div>
                           <label className="oss2-check venturi-union-toggle">
                             <input
@@ -2082,14 +2147,14 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                 >
                   {stageCatalog.map((st) => (
                     <option key={st.id} value={st.id}>
-                      {st.name} · {formatLevelArea(st.level, st.area)} ({st.stars.length}★)
+                      {st.name} · {formatLevelArea(st.level, st.area)} ({formatStageBadge(st)})
                     </option>
                   ))}
                 </select>
                 <input
                   className="oss2-input"
                   type="search"
-                  placeholder="Filter stages (e.g. THI, BoB, BBH)…"
+                  placeholder="Filter stages (e.g. THI, Lobby, BoB)…"
                   value={stageSearch}
                   onChange={(e) => setStageSearch(e.target.value)}
                   style={{ width: '100%' }}
@@ -2107,7 +2172,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                         </span>
                         <span className="oss2-level-meta">
                           <span className="oss2-muted">L{st.level}A{st.area}</span>
-                          <b>{st.stars.length}★</b>
+                          <b>{formatStageBadge(st)}</b>
                         </span>
                       </button>
                     ))}
@@ -2115,7 +2180,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                 )}
 
                 <div className="oss2-subhead" style={{ marginTop: 4 }}>
-                  ⭐ 2. Star in {selectedStage?.name || 'Stage'} ({starsForStage.length})
+                  ⭐ 2. {selectedStage?.starCount === 0 && selectedStage?.passCount > 0 ? 'Pass' : 'Star / Pass'} in {selectedStage?.name || 'Stage'} ({starsForStage.length})
                 </div>
                 <label className="oss2-check venturi-union-toggle">
                   <input
@@ -2385,7 +2450,7 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
                     <div style={{ fontWeight: 700, color: '#f8fafc' }}>
                       {globalCfg.name}{' '}
                       <span className="oss2-muted" style={{ fontWeight: 400 }}>
-                        ({globalCfg.total_stages} stages · {globalCfg.total_facets} Lenses)
+                        ({globalCfg.total_stages} stages · {globalCfg.total_lenses ?? globalCfg.total_facets} Lenses)
                       </span>
                     </div>
                     <div className="oss2-pills">
@@ -2732,12 +2797,12 @@ export default function Oss2View({ state, onState, onPlay, onBack }) {
               </div>
             )}
 
-            {/* Lenses Hit in Currently Selected Star (or All Unioned Lenses in Map) */}
-            {!selectedRun && selectedStar && displayedLensMarkers.length > 0 && (
+            {/* Lenses Hit in Currently Selected Star/Pass (or All Unioned Lenses in Map) */}
+            {!selectedRun && (selectedStar || toggles.unionAll) && displayedLensMarkers.length > 0 && (
               <div className="oss2-card" data-testid="venturi-star-lenses">
                 <div className="oss2-card-title">
                   {toggles.unionAll
-                    ? `🌈 All Lenses in L${levelArea?.level} A${levelArea?.area} (${displayedLensMarkers.length})`
+                    ? `🌈 All Lenses in ${selectedStage?.name || `L${levelArea?.level} A${levelArea?.area}`} (${displayedLensMarkers.length})`
                     : `⚡ Lenses Hit in ${selectedStar.id} (${displayedLensMarkers.length})`}
                 </div>
                 <div className="oss2-facet-list" style={{ maxHeight: 230 }}>

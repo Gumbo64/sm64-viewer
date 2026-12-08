@@ -274,6 +274,76 @@ test(
       await page.waitForFunction(() => window.__venturiMapDebug?.unionAll === false, undefined, { timeout: 5_000 });
       console.log('[3] Stage->Filtered Stars, Top-Bar Atlas Flick, Union All multi-colored routes, and Back/Forward settings preservation verified!');
 
+      // 3b. Verify Hub / Castle / Bowser / No-Star Stages NEVER render blank (trajectories + Lenses + valid camera + pass dropdown!)
+      console.log('[3b] Verifying Hub / Castle / Bowser stages + star120_us.json');
+      await page.getByTestId('toggle-union-all').click();
+      await page.waitForFunction(() => window.__venturiMapDebug?.unionAll === true, undefined, { timeout: 5_000 });
+
+      const hubStagesToVerify = [
+        { id: 'CastleGrounds', level: 16, area: 1 },
+        { id: 'Lobby_0to33', level: 6, area: 1 },
+        { id: 'Courtyard_0to33', level: 26, area: 1 },
+        { id: 'Lobby_33to74', level: 6, area: 1 },
+        { id: 'Upstairs_118to120', level: 6, area: 2 },
+        { id: 'Bowser2', level: 33, area: 1 },
+        { id: 'Bowser3', level: 34, area: 1 },
+      ];
+      for (const st of hubStagesToVerify) {
+        await page.getByTestId('venturi-stage-select').selectOption(st.id);
+        await page.waitForFunction(
+          (exp) =>
+            window.__venturiState?.stageId === exp.id &&
+            window.__venturiMapDebug?.level === exp.level &&
+            window.__venturiMapDebug?.area === exp.area &&
+            window.__venturiMapDebug?.totalVertices > 0 &&
+            window.__venturiMapDebug?.segmentCount > 0 &&
+            (window.__venturiMapDebug?.unionLensCount > 0 || window.__venturiMapDebug?.volumeCount > 0),
+          st,
+          { timeout: 15_000 },
+        );
+        const snap = await page.evaluate(() => ({
+          v: window.__venturiState,
+          m: window.__venturiMapDebug,
+          c: window.__venturiCamera,
+          passOpts: document.querySelectorAll('[data-testid="venturi-star-select"] option').length,
+        }));
+        assert.ok(snap.passOpts > 0, `${st.id} must populate >= 1 pass/star in dropdown, got ${snap.passOpts}`);
+        assert.ok(snap.m.totalVertices > 0, `${st.id} must render >0 trajectory vertices`);
+        assert.ok(snap.m.unionLensCount > 0 || snap.m.volumeCount > 0, `${st.id} must render Lenses`);
+        assert.ok(
+          snap.c && snap.c.pos.every(Number.isFinite) && snap.c.target.every(Number.isFinite),
+          `${st.id} must have valid finite camera framing`,
+        );
+        console.log(
+          `  ✓ ${st.id} (L${st.level}A${st.area}): passes=${snap.passOpts} routes=${snap.m.unionRouteCount} segs=${snap.m.segmentCount} verts=${snap.m.totalVertices} lenses=${snap.m.unionLensCount} vols=${snap.m.volumeCount}`,
+        );
+      }
+
+      // Also verify 0-pass stage (Bowser1, skipped in JP 120★) shows clean status note & never falls back to THI:100c
+      await page.getByTestId('venturi-stage-select').selectOption('Bowser1');
+      await page.waitForFunction(
+        () => window.__venturiState?.stageId === 'Bowser1' && window.__venturiState?.starId === null && window.__venturiMapDebug?.level === 30,
+        undefined,
+        { timeout: 10_000 },
+      );
+      await page.getByTestId('venturi-empty-stage-note').waitFor({ timeout: 5_000 });
+      console.log('  ✓ Bowser1 (0-pass stage): clean status note & no THI fallback!');
+
+      // Verify star120_us.json is selectable in top-bar Atlas flicker cleanly
+      await page.locator('.oss2-topbar [data-testid="venturi-atlas-select"]').selectOption('star120_us.json');
+      await page.waitForFunction(
+        () => window.__venturiState?.atlas === 'star120_us.json' && window.__venturiState?.stageCount >= 40,
+        undefined,
+        { timeout: 15_000 },
+      );
+      await page.locator('.oss2-topbar [data-testid="venturi-atlas-select"]').selectOption('star120_jp.json');
+      await page.waitForFunction(
+        () => window.__venturiState?.atlas === 'star120_jp.json' && window.__venturiState?.starId === 'THI:100c',
+        undefined,
+        { timeout: 15_000 },
+      );
+      console.log('[3b] All Hub/Castle/Bowser stages + Bowser1 + star120_us.json verified!');
+
       // Restore settings back to default ON before alias & live WASM tests
       await page.getByTestId('toggle-time-color').click();
       await page.getByTestId('toggle-labels').click();
@@ -318,8 +388,8 @@ test(
         assert.ok(ttcMat.c.minDistance <= 80, `minDistance must allow close zoom, got ${ttcMat.c.minDistance}`);
         assert.ok(ttcMat.c.far >= 80000, `camera.far must be >= 80000, got ${ttcMat.c.far}`);
 
-        // Jump to deep negative-Y Lens TTCCloneHold (y = -4822) -> camera must follow cleanly below y = -3000!
-        await page.getByTestId('lens-jump-TTCCloneHold').click();
+        // Jump to deep negative-Y Lens TTCBLJLens (y = -4712) -> camera must follow cleanly below y = -3000!
+        await page.getByTestId('lens-jump-TTCBLJLens').click();
         await page.waitForFunction(
           () => window.__venturiCamera?.target?.[1] < -4500 && window.__venturiCamera?.pos?.[1] < -3000,
           undefined,

@@ -1737,3 +1737,23 @@
   color: #ffffff;
   font-weight: 700;
 }
+
+.venturi-union-more {
+  cursor: default;
+  border-style: dashed;
+  color: #94a3b8;
+}
+
+.mode-mobile-portrait .venturi-union-legend,
+.mode-mobile-landscape .venturi-union-legend {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.venturi-empty-stage-card {
+  padding: 6px 11px;
+  font-size: 11.5px;
+  align-self: flex-start;
+  max-width: 100%;
+}

@@ -87,13 +87,40 @@ export function hexForTime(t) {
   return `#${h(r)}${h(g)}${h(b)}`;
 }
 
-/** Find a star/visit object by id, falling back to data.default_star or THI:100c. */
-export function getStarById(data, starId) {
-  const list = data?.stars || [];
+/** Return all trajectory entries (star visits + hub/castle/Bowser transit passes). */
+export function getAllEntries(data) {
+  if (!data) return [];
+  const stars = Array.isArray(data.stars) ? data.stars : [];
+  const hubs = Array.isArray(data.hub_passes) ? data.hub_passes : [];
+  return hubs.length ? [...stars, ...hubs] : stars;
+}
+
+/** Check whether an entry's star-count span [min_stars, max_stars] overlaps a Stage's [minStars, maxStars] window. */
+export function matchesStageStarWindow(entry, minStars, maxStars) {
+  if (minStars == null && maxStars == null) return true;
+  const eMin = entry?.min_stars != null ? Number(entry.min_stars) : null;
+  const eMax = entry?.max_stars != null ? Number(entry.max_stars) : eMin;
+  if (eMin == null || eMax == null) return true;
+  if (minStars != null && eMax < minStars) return false;
+  if (maxStars != null && eMin > maxStars) return false;
+  return true;
+}
+
+/**
+ * Find a star/visit or hub pass by id.
+ * When `starId === ''` or `null` (explicitly no pass selected for a 0-pass stage), returns `null`.
+ * When `fallback` is true (or `starId === undefined`), falls back to `data.default_star || THI:100c`.
+ */
+export function getStarById(data, starId, { fallback = false } = {}) {
+  const list = getAllEntries(data);
   if (!list.length) return null;
+  if (starId === '' || starId === null) {
+    return fallback ? (list.find((s) => s.id === (data.default_star || VENTURI_DEFAULT_STAR)) || list[0]) : null;
+  }
   if (starId) {
     const exact = list.find((s) => s.id === starId);
     if (exact) return exact;
+    if (!fallback) return null;
   }
   return list.find((s) => s.id === (data.default_star || VENTURI_DEFAULT_STAR)) || list[0];
 }
@@ -285,21 +312,26 @@ export function getLensesForStar(data, starId, { includeGlobalModals = false } =
 }
 
 /**
- * Union ALL star/visit routes that pass through `(level, area)`, assigning each
- * distinct star/visit its own high-contrast color while preserving clean disjoint segments.
+ * Union ALL star/visit & hub-pass routes that pass through `(level, area)` (scoped to
+ * `stage`'s `[minStars, maxStars]` window when provided), assigning each distinct route
+ * its own high-contrast color while preserving clean disjoint segments.
  */
-export function getUnionRoutesForArea(data, level, area) {
-  const stars = data?.stars || [];
-  if (!stars.length || level == null) return [];
+export function getUnionRoutesForArea(data, level, area, stage = null) {
+  const entries = getAllEntries(data);
+  if (!entries.length || level == null) return [];
+  const minStars = stage?.minStars ?? null;
+  const maxStars = stage?.maxStars ?? null;
   const out = [];
-  for (const star of stars) {
-    const segs = getSegmentsForArea(star, level, area);
+  for (const entry of entries) {
+    if (!matchesStageStarWindow(entry, minStars, maxStars)) continue;
+    const segs = getSegmentsForArea(entry, level, area);
     if (!segs.length) continue;
     const color = ROUTE_PALETTE[out.length % ROUTE_PALETTE.length];
     out.push({
-      starId: star.id,
-      title: star.title,
-      course: star.course,
+      starId: entry.id,
+      title: entry.title,
+      course: entry.course,
+      isHub: Boolean(entry.is_hub),
       color,
       rgb: hexToRgb01(color),
       segments: segs,
@@ -309,19 +341,21 @@ export function getUnionRoutesForArea(data, level, area) {
 }
 
 /**
- * Union ALL Lenses hit anywhere in `(level, area)` across all stars/visits of the run,
- * sorted chronologically by earliest entry frame in that `(level, area)`.
+ * Union ALL Lenses hit anywhere in `(level, area)` across stars/passes of the run
+ * (scoped to `allowedEntryIds` when provided), sorted chronologically by earliest entry frame.
  */
-export function getUnionLensesForArea(data, level, area, { includeGlobalModals = false } = {}) {
+export function getUnionLensesForArea(data, level, area, { includeGlobalModals = false, allowedEntryIds = null } = {}) {
   const hits = data?.lens_hits;
   if (!hits || level == null) return [];
   const skip = new Set(['Root', 'Busy', 'DialogOption', 'SaveMenuOption', 'ActSelectOption']);
+  const filterSet = allowedEntryIds && allowedEntryIds.size > 0 ? allowedEntryIds : null;
   const out = [];
   for (const [idStr, h] of Object.entries(hits)) {
     if (!includeGlobalModals && skip.has(h.kind)) continue;
     let best = null;
     let bestStar = null;
     for (const [sid, s] of Object.entries(h.by_star || {})) {
+      if (filterSet && !filterSet.has(sid)) continue;
       if (s.l === level && (area == null || s.a === area)) {
         if (!best || s.f < best.f) {
           best = s;
@@ -329,7 +363,7 @@ export function getUnionLensesForArea(data, level, area, { includeGlobalModals =
         }
       }
     }
-    if (!best && h.l === level && (area == null || h.a === area)) {
+    if (!best && !filterSet && h.l === level && (area == null || h.a === area)) {
       best = { f: h.f, p: h.p, l: h.l, a: h.a, n: h.n };
       bestStar = h.star || null;
     }
@@ -351,9 +385,9 @@ export function getUnionLensesForArea(data, level, area, { includeGlobalModals =
   return out;
 }
 
-/** Find the star/visit covering a given frame (or nearest star). */
+/** Find the star/visit or hub pass covering a given frame. */
 export function findStarForFrame(data, frame) {
-  const list = data?.stars || [];
+  const list = getAllEntries(data);
   for (const s of list) {
     if (frame >= s.start_frame && frame <= s.end_frame) return s;
   }
@@ -364,8 +398,8 @@ const HUB_LEVEL_SET = new Set([6, 16, 26]);
 
 /**
  * Build an ordered catalog of Stages from an Atlas tree, each tightly coupled to
- * ONLY the stars/visits from `venturiData` that actually touch that Stage (with
- * exact entry frame per star).
+ * ONLY the stars/visits and hub transit passes from `venturiData` that actually
+ * touch that Stage's `(level, area, min_stars..max_stars)` window!
  */
 export function buildStageCatalog(atlasRoot, venturiData) {
   if (!atlasRoot) return [];
@@ -379,44 +413,58 @@ export function buildStageCatalog(atlasRoot, venturiData) {
   }
   walk(atlasRoot);
 
-  const allStars = venturiData?.stars || [];
+  const allEntries = getAllEntries(venturiData);
   const hitsById = venturiData?.lens_hits || {};
   const isStar120 = venturiData?.atlas && atlasRoot?.name === 'Star120JPAtlas';
 
   return rawStages.map((stNode) => {
     const level = Number(stNode.params.level);
     const area = stNode.params.area != null ? Number(stNode.params.area) : null;
+    const minStars = stNode.params.min_stars != null ? Number(stNode.params.min_stars) : null;
+    const maxStars = stNode.params.max_stars != null ? Number(stNode.params.max_stars) : null;
     const nodeHit = isStar120 ? hitsById[String(stNode.id)] : null;
 
-    const matchingStars = [];
+    const matchingEntries = [];
     const entryFrameByStar = {};
 
-    for (const star of allStars) {
+    for (const entry of allEntries) {
+      if (!matchesStageStarWindow(entry, minStars, maxStars)) continue;
+
       // Exact Frame-0 Stage hit when viewing star120_jp
-      const exactHit = nodeHit?.by_star?.[star.id];
+      const exactHit = nodeHit?.by_star?.[entry.id];
       if (exactHit) {
-        matchingStars.push(star);
-        entryFrameByStar[star.id] = exactHit.f;
+        matchingEntries.push(entry);
+        entryFrameByStar[entry.id] = exactHit.f;
         continue;
       }
-      // Geometry/segment match for any Atlas (works across all 30+ Atlases!)
-      const seg = (star.segments || []).find(
+      // Geometry/segment match for any Atlas (works across star120_jp, star120_us & all 30+ Atlases!)
+      const seg = (entry.segments || []).find(
         (sg) => sg.l === level && (area == null || sg.a === area),
       );
       if (seg) {
-        matchingStars.push(star);
-        entryFrameByStar[star.id] = seg.sf;
+        matchingEntries.push(entry);
+        entryFrameByStar[entry.id] = seg.sf;
       }
     }
 
-    // Pick a clean default star for this Stage: THI:100c for Course_THI_Huge, else 100c star, else first star
-    let defaultStar = null;
+    matchingEntries.sort((a, b) => a.start_frame - b.start_frame);
+
+    // Pick a clean default star/pass for this Stage:
+    // THI:100c for Course_THI_Huge, else 100c star, else first star visit, else longest hub transit pass!
+    let defaultEntry = null;
     if (stNode.name === VENTURI_DEFAULT_STAGE) {
-      defaultStar = matchingStars.find((s) => s.id === VENTURI_DEFAULT_STAR) || null;
+      defaultEntry = matchingEntries.find((s) => s.id === VENTURI_DEFAULT_STAR) || null;
     }
-    if (!defaultStar) {
-      defaultStar = matchingStars.find((s) => s.is_100c) || matchingStars[0] || null;
+    if (!defaultEntry) {
+      defaultEntry =
+        matchingEntries.find((s) => s.is_100c) ||
+        matchingEntries.find((s) => !s.is_hub) ||
+        matchingEntries.reduce((best, s) => (!best || s.duration > best.duration ? s : best), null) ||
+        null;
     }
+
+    const starCount = matchingEntries.filter((e) => !e.is_hub).length;
+    const passCount = matchingEntries.filter((e) => e.is_hub).length;
 
     return {
       id: stNode.name,
@@ -425,10 +473,14 @@ export function buildStageCatalog(atlasRoot, venturiData) {
       level,
       area: area ?? 1,
       explicitArea: area,
-      stars: matchingStars,
+      minStars,
+      maxStars,
+      stars: matchingEntries,
+      starCount,
+      passCount,
       entryFrameByStar,
-      defaultStarId: defaultStar?.id || null,
-      firstEntryFrame: defaultStar ? (entryFrameByStar[defaultStar.id] ?? defaultStar.start_frame) : null,
+      defaultStarId: defaultEntry?.id || null,
+      firstEntryFrame: defaultEntry ? (entryFrameByStar[defaultEntry.id] ?? defaultEntry.start_frame) : null,
       isHub: HUB_LEVEL_SET.has(level),
     };
   });

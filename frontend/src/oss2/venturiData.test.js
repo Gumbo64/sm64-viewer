@@ -26,6 +26,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const dataPath = path.join(here, '../../public/venturi/best120_trajectory.json');
 const venturiJson = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
 const star120Atlas = JSON.parse(fs.readFileSync(path.join(here, '../../public/oss2/atlases/star120_jp.json'), 'utf8'));
+const star120UsAtlas = JSON.parse(fs.readFileSync(path.join(here, '../../public/oss2/atlases/star120_us.json'), 'utf8'));
 const bobAtlas = JSON.parse(fs.readFileSync(path.join(here, '../../public/oss2/atlases/coin100_bob_koopa_jp.json'), 'utf8'));
 
 test('colorForTime produces valid perceptual gradient stops', () => {
@@ -57,9 +58,11 @@ test('bundled best120_trajectory.json is compact, defaults to THI:100c, and has 
   assert.ok(l13a1[0].endFrame < l13a3[0].startFrame, 'L13A1 seg 0 precedes L13A3');
   assert.ok(l13a3[0].endFrame < l13a1[1].startFrame, 'L13A3 precedes L13A1 seg 1');
 
-  // Verify ZERO >500u single-step teleport spikes inside any segment across ALL visits
+  // Verify ZERO >500u single-step teleport spikes inside any segment across ALL visits & hub passes
+  assert.ok(bytes < 2.2 * 1024 * 1024, `Expected compact < 2.2 MB dataset, got ${(bytes / 1e6).toFixed(2)} MB`);
+  assert.ok(Array.isArray(venturiJson.hub_passes) && venturiJson.hub_passes.length >= 100, 'Expected >= 100 hub/castle transit passes');
   let maxStepAll = 0;
-  for (const s of venturiJson.stars) {
+  for (const s of [...venturiJson.stars, ...venturiJson.hub_passes]) {
     for (const seg of s.segments) {
       const pts = seg.pts;
       for (let i = 6; i + 5 < pts.length; i += 6) {
@@ -75,6 +78,7 @@ test('bundled best120_trajectory.json is compact, defaults to THI:100c, and has 
     }
   }
   assert.ok(maxStepAll <= 500.5, `Found single-frame teleport spike of ${maxStepAll.toFixed(1)}u inside a segment`);
+  assert.equal(getStarById(venturiJson, ''), null, 'Empty starId must return null, never fall back to THI:100c');
 });
 
 test('sampleStarAtFrame supports forward and backward lookup cleanly across subareas', () => {
@@ -165,4 +169,41 @@ test('getUnionRoutesForArea & getUnionLensesForArea union all map routes with di
 
   const lenses = getUnionLensesForArea(venturiJson, 13, 1);
   assert.ok(lenses.length >= 8, `Expected >= 8 unioned L13A1 lenses, got ${lenses.length}`);
+});
+
+test('Hub, Castle, and Bowser stages populate real transit passes, star-windowed routes, and Lenses (never blank!)', () => {
+  const cat120 = buildStageCatalog(star120Atlas.atlas, venturiJson);
+  const mustHavePasses = [
+    'CastleGrounds',
+    'Lobby_0to33',
+    'Courtyard_0to33',
+    'VCutM_SBLJ',
+    'Basement_33to74',
+    'Lobby_33to74',
+    'Bowser2',
+    'Upstairs_74to118',
+    'Upstairs_118to120',
+    'Bowser3',
+  ];
+  for (const name of mustHavePasses) {
+    const st = cat120.find((s) => s.id === name);
+    assert.ok(st, `Stage ${name} must exist in star120_jp`);
+    assert.ok(st.stars.length > 0, `Stage ${name} must have >= 1 matching pass/star, got 0`);
+    assert.ok(st.defaultStarId, `Stage ${name} must have a defaultStarId`);
+    const routes = getUnionRoutesForArea(venturiJson, st.level, st.area, st);
+    assert.ok(routes.length > 0, `Stage ${name} must have >= 1 union route`);
+    const ids = new Set(st.stars.map((s) => s.id));
+    const lenses = getUnionLensesForArea(venturiJson, st.level, st.area, { allowedEntryIds: ids });
+    assert.ok(lenses.length > 0, `Stage ${name} must have >= 1 hit Lens`);
+  }
+
+  // Verify star-window separation between Lobby_0to33 and Lobby_33to74 (no cross-contamination!)
+  const lobEarly = cat120.find((s) => s.id === 'Lobby_0to33');
+  const lobLate = cat120.find((s) => s.id === 'Lobby_33to74');
+  assert.ok(lobEarly.stars.every((s) => s.min_stars <= 33));
+  assert.ok(lobLate.stars.every((s) => s.max_stars >= 34));
+
+  // Verify bundled star120_us.json parses cleanly and produces a valid stage catalog
+  const catUs = buildStageCatalog(star120UsAtlas.atlas, venturiJson);
+  assert.ok(catUs.length >= 40, `star120_us must have >= 40 stages, got ${catUs.length}`);
 });

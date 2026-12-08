@@ -1051,6 +1051,21 @@ export default function Oss2Map3D({
 
       st.volumesGroup.add(grp);
     }
+
+    // If no ROM collision mesh and no route geometry exist yet (e.g. 0-pass stage like Bowser1),
+    // auto-fit camera cleanly onto the 3D Lens volumes so the viewport is NEVER stranded or blank!
+    const key = levelKeyRef.current;
+    if (!st.geomMesh && st.routeGroup.children.length === 0 && st.volumesGroup.children.length > 0 && st.focusedForLevel !== key) {
+      const box = new THREE.Box3().setFromObject(st.volumesGroup);
+      if (!box.isEmpty()) st.fitCamera(box);
+    }
+    if (typeof window !== 'undefined') {
+      window.__venturiMapDebug = {
+        ...(window.__venturiMapDebug || {}),
+        volumeCount: st.volumesGroup.children.length,
+        facetsInLevelCount: facetsInLevel?.length || 0,
+      };
+    }
   }, [
     facetsInLevel,
     selectedFacetId,
@@ -1369,10 +1384,12 @@ export default function Oss2Map3D({
       }
     }
 
-    // If no ROM level collision mesh is present, auto-fit camera onto the route(s)!
+    // If no ROM level collision mesh is present, auto-fit camera onto the route(s) — or Lens volumes if 0 routes!
     const key = `${level}:${area || 1}`;
-    if (!st.geomMesh && st.focusedForLevel !== key && st.routeGroup.children.length > 0) {
-      const box = new THREE.Box3().setFromObject(st.routeGroup);
+    if (!st.geomMesh && st.focusedForLevel !== key) {
+      const box = new THREE.Box3();
+      if (st.routeGroup.children.length > 0) box.expandByObject(st.routeGroup);
+      else if (st.volumesGroup.children.length > 0) box.expandByObject(st.volumesGroup);
       if (!box.isEmpty()) st.fitCamera(box);
     }
 
@@ -1391,6 +1408,7 @@ export default function Oss2Map3D({
         unionRouteCount: unionAll ? renderedUnionColors.length : 0,
         unionColors: unionAll ? renderedUnionColors : [],
         unionLensCount: st.pickableLensMarkers.length,
+        volumeCount: st.volumesGroup.children.length,
       };
     }
   }, [
@@ -1543,7 +1561,11 @@ export default function Oss2Map3D({
                 <span className="oss2-muted">·</span>
                 <span style={{ color: '#7dd3fc', fontWeight: 600 }}>{selectedStar.title}</span>
                 <span className="oss2-muted">·</span>
-                <span>{starRouteSegments.length} seg{starRouteSegments.length === 1 ? '' : 's'}</span>
+                <span>
+                  {toggles.unionAll && unionRoutes.length > 0
+                    ? `${unionRoutes.length} route${unionRoutes.length === 1 ? '' : 's'}`
+                    : `${starRouteSegments.length} seg${starRouteSegments.length === 1 ? '' : 's'}`}
+                </span>
               </>
             )}
             {filteredCells.length > 0 && (
