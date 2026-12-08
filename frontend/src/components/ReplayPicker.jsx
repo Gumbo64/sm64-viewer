@@ -366,8 +366,13 @@ export default function ReplayPicker({ onFile, onUrl, onTree, onOss, onOss2, onR
             </button>
           )}
           {onOss2 && (
-            <button className="toggle" onClick={onOss2} title="OSS2 Atlas Explorer & 3D map: real search atlases (stages/facets) and Go-Explore runs. Live from oss2_viz_server when running locally, a bundled snapshot otherwise">
-              OSS2 Atlas ▸
+            <button
+              className="toggle"
+              onClick={onOss2}
+              title="Venturi Interactive Atlas Explorer & 3D Route Map: 120-star JP trajectory, Lenses, time-colored disjoint routes, and first-entry jumps"
+              data-testid="open-venturi-btn"
+            >
+              Venturi Atlas ▸
             </button>
           )}
           {onRoutes && (

@@ -7,6 +7,7 @@ import { Player, Viewer, parseReplay } from 'sm64-binds-frontend/replay';
 import TreeView from './components/TreeView';
 import OssView from './oss/OssView';
 import Oss2View from './oss2/Oss2View';
+import { buildVenturiQuery, readVenturiUrlState } from './oss2/venturiData';
 import RoutesView from './routes/RoutesView';
 import ArView from './ar/ArView';
 import EvoView from './evo/EvoView';
@@ -25,13 +26,15 @@ async function makeReplay(name, buffer, source) {
   return { name, buffer, source, pads, header, regions: await regionsFor(source, pads.length) };
 }
 
-function setQuery(params) {
+function setQuery(params, { push = false } = {}) {
   const url = new URL(window.location.href);
   url.search = '';
   // An empty ?tree= or ?oss= still opens that view (its run list).
   for (const [k, v] of Object.entries(params))
-    if (v !== undefined && v !== null && (v !== '' || k === 'tree' || k === 'oss' || k === 'oss2' || k === 'routes' || k === 'ar' || k === 'evo' || k === 'delta')) url.searchParams.set(k, v);
-  window.history.replaceState(null, '', url);
+    if (v !== undefined && v !== null && (v !== '' || k === 'tree' || k === 'oss' || k === 'oss2' || k === 'venturi' || k === 'routes' || k === 'ar' || k === 'evo' || k === 'delta')) url.searchParams.set(k, v);
+  if (url.search === window.location.search) return;
+  if (push) window.history.pushState(null, '', url);
+  else window.history.replaceState(null, '', url);
 }
 
 // The tree view's state from the URL, and back.
@@ -54,18 +57,10 @@ function Main() {
     const q = new URLSearchParams(window.location.search);
     return q.has('oss') && !q.get('m64') ? { run: q.get('oss'), q: q.get('q') ?? '', zone: q.get('zone') ?? undefined, node: q.get('node') ?? undefined } : null;
   });
-  // ?oss2[=run]&page=explorer&level=L&area=A&facet=ID shows the OSS2 Atlas-Directive Live Visualizer.
+  // ?venturi[=run] (or alias ?oss2[=run]) shows the Venturi Interactive Atlas Explorer.
   const [oss2, setOss2] = useState(() => {
     const q = new URLSearchParams(window.location.search);
-    return q.has('oss2') && !q.get('m64')
-      ? {
-          run: q.get('oss2') && q.get('oss2') !== '1' ? q.get('oss2') : '',
-          page: q.get('page') ?? undefined,
-          level: q.get('level') ?? undefined,
-          area: q.get('area') ?? undefined,
-          facet: q.get('facet') ?? undefined,
-        }
-      : null;
+    return (q.has('venturi') || q.has('oss2')) && !q.get('m64') ? readVenturiUrlState(q) : null;
   });
   // ?routes[=run]&leg= shows objective-rrt-v2's landmark-route runs (back=routes).
   const [routes, setRoutes] = useState(() => {
@@ -89,7 +84,10 @@ function Main() {
     if (q.get('back') === 'evo') return { back: 'evo', evo: q.get('evo') ?? '', sid: q.get('sid') || undefined };
     if (q.get('back') === 'routes') return { back: 'routes', routes: q.get('routes') ?? '', leg: q.get('leg') ?? undefined };
     if (q.get('back') === 'oss') return { back: 'oss', oss: q.get('oss') ?? '', q: q.get('q') ?? undefined, zone: q.get('zone') ?? undefined, node: q.get('node') ?? undefined };
-    if (q.get('back') === 'oss2') return { back: 'oss2', oss2: q.get('oss2') || '1', page: q.get('page') ?? undefined, level: q.get('level') ?? undefined, area: q.get('area') ?? undefined, facet: q.get('facet') ?? undefined };
+    if (q.get('back') === 'oss2' || q.get('back') === 'venturi') {
+      const vs = readVenturiUrlState(q);
+      return { back: q.get('back'), ...buildVenturiQuery(vs, q.get('back') === 'oss2' ? 'oss2' : 'venturi') };
+    }
     if (q.get('back') === 'delta') return { back: 'delta', ...deltaStateToQuery(readDeltaState(q)) };
     return null;
   });
@@ -289,9 +287,23 @@ function Main() {
   };
 
   const openOss2 = () => {
-    setQuery({ oss2: '1' });
-    setOss2({ run: '' });
+    setQuery({ venturi: '1' }, { push: true });
+    setOss2({ rootKey: 'venturi', run: '' });
   };
+
+  // Sync top-level Venturi view when user presses browser Back/Forward between Picker <-> Venturi
+  useEffect(() => {
+    const onPop = () => {
+      const q = new URLSearchParams(window.location.search);
+      if ((q.has('venturi') || q.has('oss2')) && !q.get('m64')) {
+        setOss2(readVenturiUrlState(q));
+      } else if (!q.get('m64')) {
+        setOss2(null);
+      }
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
 
   const openRoutes = () => {
     setQuery({ routes: '' });
@@ -383,20 +395,23 @@ function Main() {
     return (
       <Oss2View
         state={oss2}
-        onState={(s) => setQuery({ oss2: s.run || '1', page: s.page, level: s.level, area: s.area, facet: s.facet })}
-        onPlay={({ url, start, title, state }) =>
-          loadUrl(url, start, title, {
-            back: 'oss2',
-            oss2: state?.run || '1',
-            page: state?.page,
-            level: state?.level,
-            area: state?.area,
-            facet: state?.facet,
-          })
+        onState={(s, opts) => setQuery(buildVenturiQuery(s, oss2.rootKey), opts)}
+        onPlay={({ url, start, land, version: ver, title, state }) =>
+          loadUrl(
+            url,
+            start,
+            title,
+            {
+              back: oss2.rootKey === 'oss2' ? 'oss2' : 'venturi',
+              ...buildVenturiQuery(state || {}, oss2.rootKey),
+            },
+            ver,
+            land,
+          )
         }
         onBack={() => {
-          setQuery({});
-          window.location.reload();
+          setQuery({}, { push: true });
+          setOss2(null);
         }}
       />
     );
@@ -421,7 +436,7 @@ function Main() {
         onRewind={rewind}
         onClose={close}
         playerOptions={backTo?.back === 'evo' ? { headless: false } : undefined}
-        backLabel={backTo ? ({ oss: '← Cells', oss2: '← Atlas', routes: '← Route', ar: '← Session', evo: '← Evolution', delta: '← Delta' }[backTo.back] ?? '← Tree') : '← Replays'}
+        backLabel={backTo ? ({ oss: '← Cells', oss2: '← Venturi', venturi: '← Venturi', routes: '← Route', ar: '← Session', evo: '← Evolution', delta: '← Delta' }[backTo.back] ?? '← Tree') : '← Replays'}
         makePlayer={makePlayer}
         topbarExtra={(view) => (
           <>
@@ -454,7 +469,14 @@ function Main() {
 }
 
 export default function App() {
-  const q = new URLSearchParams(window.location.search);
+  const [routeSearch, setRouteSearch] = useState(() => window.location.search);
+  useEffect(() => {
+    const onPop = () => setRouteSearch(window.location.search);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const q = new URLSearchParams(routeSearch);
   if (q.get('embed') === '1') {
     return <EmbedPlayer />;
   }
@@ -482,40 +504,38 @@ export default function App() {
           window.location.href = dest.toString();
         }}
         onBack={() => {
-          setQuery({});
-          window.location.reload();
+          setQuery({}, { push: true });
+          setRouteSearch('');
         }}
       />
     );
   }
-  if (q.has('oss2') && !q.get('m64')) {
+  if ((q.has('venturi') || q.has('oss2')) && !q.get('m64')) {
+    const rootKey = q.has('venturi') ? 'venturi' : 'oss2';
+    const initState = readVenturiUrlState(q);
     return (
       <Oss2View
-        state={{
-          run: q.get('oss2') && q.get('oss2') !== '1' ? q.get('oss2') : '',
-          page: q.get('page') ?? undefined,
-          level: q.get('level') ?? undefined,
-          area: q.get('area') ?? undefined,
-          facet: q.get('facet') ?? undefined,
-        }}
-        onState={(s) => setQuery({ oss2: s.run || '1', page: s.page, level: s.level, area: s.area, facet: s.facet })}
-        onPlay={({ url, start, title, state }) => {
+        state={initState}
+        onState={(s, opts) => setQuery(buildVenturiQuery(s, rootKey), opts)}
+        onPlay={({ url, start, land, version: ver, title, state }) => {
+          const vParams = buildVenturiQuery(state || {}, rootKey);
+          setQuery(vParams);
           const dest = new URL(window.location.href);
           dest.search = '';
           dest.searchParams.set('m64', url);
+          if (ver) dest.searchParams.set('version', ver);
           if (start > 0) dest.searchParams.set('start', String(start));
+          if (land != null && land > 0) dest.searchParams.set('land', String(land));
           if (title) dest.searchParams.set('title', title);
-          dest.searchParams.set('back', 'oss2');
-          dest.searchParams.set('oss2', state?.run || '1');
-          if (state?.page) dest.searchParams.set('page', state.page);
-          if (state?.level != null) dest.searchParams.set('level', String(state.level));
-          if (state?.area != null) dest.searchParams.set('area', String(state.area));
-          if (state?.facet != null) dest.searchParams.set('facet', String(state.facet));
+          dest.searchParams.set('back', rootKey);
+          for (const [k, v] of Object.entries(vParams)) {
+            if (v !== undefined && v !== null) dest.searchParams.set(k, String(v));
+          }
           window.location.href = dest.toString();
         }}
         onBack={() => {
-          setQuery({});
-          window.location.reload();
+          setQuery({}, { push: true });
+          setRouteSearch('');
         }}
       />
     );

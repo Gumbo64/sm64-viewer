@@ -12,6 +12,7 @@
     "test:tas": "SM64_BINDS_FRONTEND=${SM64_BINDS_FRONTEND:-../../sm64-binds/javascript} xvfb-run -a node --test tests/tas.test.js",
     "test:versions": "SM64_BINDS_FRONTEND=${SM64_BINDS_FRONTEND:-../../sm64-binds/javascript} xvfb-run -a node --test tests/versions.test.js",
     "test:delta": "xvfb-run -a node --test tests/delta.test.js",
+    "test:venturi": "xvfb-run -a node --test --test-reporter=spec tests/venturi.test.js",
     "test:oss": "node --test src/oss/*.test.js src/oss2/*.test.js",
     "test:lib": "node --test src/lib/*.test.js"
   },

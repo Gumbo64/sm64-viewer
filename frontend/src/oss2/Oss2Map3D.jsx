@@ -13,6 +13,7 @@ import {
   getFacetVolumeInfo,
   kindColor,
 } from './api';
+import { colorForTime, hexForTime } from './venturiData';
 
 const VIRIDIS = ['#440154', '#482878', '#3e4989', '#31688e', '#26828e', '#1f9e89', '#35b779', '#6ece58', '#b5de2b', '#fde725'].map(
   (c) => new THREE.Color(c),
@@ -238,6 +239,12 @@ export default function Oss2Map3D({
   focusRequest, // { id, center, radius, seq, level?, area? }
   fitSeq,
   stageNameById,
+  selectedStar = null,
+  starRouteSegments = [],
+  starLensMarkers = [],
+  activeSample = null,
+  onJumpLens = null,
+  routeOverlay = null,
 }) {
   const hostRef = useRef(null);
   const threeRef = useRef(null);
@@ -249,6 +256,8 @@ export default function Oss2Map3D({
   onSelectFacetRef.current = onSelectFacet;
   const onSelectCellRef = useRef(onSelectCell);
   onSelectCellRef.current = onSelectCell;
+  const onJumpLensRef = useRef(onJumpLens);
+  onJumpLensRef.current = onJumpLens;
   const levelKeyRef = useRef(`${level}:${area || 1}`);
   levelKeyRef.current = `${level}:${area || 1}`;
 
@@ -319,8 +328,10 @@ export default function Oss2Map3D({
     const volumesGroup = new THREE.Group();
     const cellsGroup = new THREE.Group();
     const lineageGroup = new THREE.Group();
+    const routeGroup = new THREE.Group();
+    const cursorGroup = new THREE.Group();
     const selectionGroup = new THREE.Group();
-    scene.add(geomGroup, volumesGroup, cellsGroup, lineageGroup, selectionGroup);
+    scene.add(geomGroup, volumesGroup, cellsGroup, lineageGroup, routeGroup, cursorGroup, selectionGroup);
 
     const pointTex = makeCirclePointTexture();
     const raycaster = new THREE.Raycaster();
@@ -336,14 +347,18 @@ export default function Oss2Map3D({
       volumesGroup,
       cellsGroup,
       lineageGroup,
+      routeGroup,
+      cursorGroup,
       selectionGroup,
       pointTex,
       geomMesh: null,
       focusedForLevel: null,
       pickableVolumes: [], // [{ mesh, node, info }]
+      pickableLensMarkers: [], // [{ mesh, marker }]
       pointsObj: null,
       pointsCells: [],
       lineMats: [],
+      routeLineMats: [],
       pulseMeshes: [],
       fitCamera(box) {
         if (!box || box.isEmpty()) return;
@@ -402,6 +417,27 @@ export default function Oss2Map3D({
 
       const rect = setNdc(ev);
       raycaster.setFromCamera(ndc, camera);
+      const markerMeshes = state.pickableLensMarkers.map((m) => m.mesh);
+      if (markerMeshes.length) {
+        const mhits = raycaster.intersectObjects(markerMeshes, false);
+        if (mhits.length) {
+          const mk = mhits[0].object.userData?.venturiLensMarker;
+          if (mk) {
+            renderer.domElement.style.cursor = 'pointer';
+            const hk = `lm:${mk.id}:${mk.frame}`;
+            if (hk !== lastHoverKey) {
+              lastHoverKey = hk;
+              setHoverInfo({
+                x: ev.clientX - rect.left,
+                y: ev.clientY - rect.top,
+                type: 'lens_marker',
+                marker: mk,
+              });
+            }
+            return;
+          }
+        }
+      }
       const volMeshes = state.pickableVolumes.map((v) => v.mesh);
       if (volMeshes.length) {
         const hits = raycaster.intersectObjects(volMeshes, false);
@@ -462,7 +498,20 @@ export default function Oss2Map3D({
       setNdc(ev);
       raycaster.setFromCamera(ndc, camera);
 
-      // 1. Check 3D Facet volumes first (pick closest hit)
+      // 0. Check Venturi Lens first-entry beacons on the route first
+      const markerMeshes = state.pickableLensMarkers.map((m) => m.mesh);
+      if (markerMeshes.length) {
+        const mhits = raycaster.intersectObjects(markerMeshes, false);
+        if (mhits.length) {
+          const mk = mhits[0].object.userData?.venturiLensMarker;
+          if (mk) {
+            onJumpLensRef.current?.(mk.id);
+            return;
+          }
+        }
+      }
+
+      // 1. Check 3D Lens volumes (pick closest hit)
       const volMeshes = state.pickableVolumes.map((v) => v.mesh);
       if (volMeshes.length) {
         const hits = raycaster.intersectObjects(volMeshes, false);
@@ -506,6 +555,7 @@ export default function Oss2Map3D({
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
       for (const m of state.lineMats) m.resolution.set(w, h);
+      for (const m of state.routeLineMats) m.resolution.set(w, h);
     });
     ro.observe(el);
 
@@ -536,6 +586,8 @@ export default function Oss2Map3D({
       disposeGroup(volumesGroup);
       disposeGroup(cellsGroup);
       disposeGroup(lineageGroup);
+      disposeGroup(routeGroup);
+      disposeGroup(cursorGroup);
       disposeGroup(selectionGroup);
       pointTex.dispose();
       controls.dispose();
@@ -1032,6 +1084,194 @@ export default function Oss2Map3D({
     st.lineageGroup.add(sMesh, eMesh);
   }, [lineage, toggles.showLineage]);
 
+  // 6b. Rebuild Venturi Disjoint Time-Colored Best-Run Star Route & Lens First-Entry Beacons
+  useEffect(() => {
+    const st = threeRef.current;
+    if (!st) return;
+    disposeGroup(st.routeGroup);
+    st.routeLineMats = [];
+    st.pickableLensMarkers = [];
+
+    const showRoute = toggles.showRoute !== false;
+    const useTimeColor = toggles.timeColorRoute !== false;
+    const showLensMarkers = toggles.showLensMarkers !== false;
+    let totalVertices = 0;
+    let maxStep = 0;
+
+    if (showRoute && starRouteSegments && starRouteSegments.length > 0) {
+      const el = hostRef.current;
+      const rw = el?.clientWidth || 1000;
+      const rh = el?.clientHeight || 700;
+
+      for (const seg of starRouteSegments) {
+        const pts = seg.points || [];
+        if (pts.length < 2) continue;
+
+        const coords = [];
+        const cols = [];
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[i];
+          coords.push(p.x, p.y + 46, p.z);
+          if (useTimeColor) {
+            const [r, g, b] = colorForTime(p.t);
+            cols.push(r, g, b);
+          } else {
+            cols.push(0.13, 0.83, 0.93);
+          }
+          if (i > 0) {
+            const prev = pts[i - 1];
+            const dx = p.x - prev.x;
+            const dy = p.y - prev.y;
+            const dz = p.z - prev.z;
+            const df = Math.max(1, (p.frame ?? i) - (prev.frame ?? (i - 1)));
+            const dPerFrame = Math.sqrt(dx * dx + dy * dy + dz * dz) / df;
+            if (dPerFrame > maxStep) maxStep = dPerFrame;
+          }
+        }
+        totalVertices += pts.length;
+
+        const lg = new LineGeometry();
+        lg.setPositions(coords);
+        lg.setColors(cols);
+        const lm = new LineMaterial({
+          vertexColors: true,
+          linewidth: 5,
+          resolution: new THREE.Vector2(rw, rh),
+          transparent: true,
+          opacity: 0.96,
+        });
+        st.routeLineMats.push(lm);
+        const line = new Line2(lg, lm);
+        line.renderOrder = 20;
+        st.routeGroup.add(line);
+
+        // Segment entry & exit caps colored by their exact star time
+        const first = pts[0];
+        const last = pts[pts.length - 1];
+        const sMesh = new THREE.Mesh(
+          new THREE.SphereGeometry(62, 14, 10),
+          new THREE.MeshBasicMaterial({ color: hexForTime(first.t), depthTest: false }),
+        );
+        sMesh.position.set(first.x, first.y + 46, first.z);
+        sMesh.renderOrder = 21;
+
+        const eMesh = new THREE.Mesh(
+          new THREE.SphereGeometry(76, 14, 10),
+          new THREE.MeshBasicMaterial({ color: hexForTime(last.t), depthTest: false }),
+        );
+        eMesh.position.set(last.x, last.y + 46, last.z);
+        eMesh.renderOrder = 21;
+        st.routeGroup.add(sMesh, eMesh);
+      }
+
+      // Lens First-Entry Beacons along the route for the active (level, area)
+      if (showLensMarkers && starLensMarkers && starLensMarkers.length > 0) {
+        const starSpan = selectedStar ? Math.max(1, selectedStar.end_frame - selectedStar.start_frame) : 1;
+        for (const mk of starLensMarkers) {
+          if (mk.level !== level || mk.area !== area || !Array.isArray(mk.pos)) continue;
+          const isSel = mk.id === selectedFacetId;
+          const t = selectedStar ? Math.max(0, Math.min(1, (mk.frame - selectedStar.start_frame) / starSpan)) : 0.5;
+          const col = isSel ? '#ffffff' : kindColor(mk.kind) || hexForTime(t);
+          const beacon = new THREE.Mesh(
+            new THREE.OctahedronGeometry(isSel ? 125 : 88, 0),
+            new THREE.MeshBasicMaterial({ color: col, depthTest: false }),
+          );
+          beacon.position.set(mk.pos[0], mk.pos[1] + 95, mk.pos[2]);
+          beacon.renderOrder = 23;
+          beacon.userData = { venturiLensMarker: mk };
+          st.routeGroup.add(beacon);
+          st.pickableLensMarkers.push({ mesh: beacon, marker: mk });
+
+          if (toggles.showLabels && (isSel || starLensMarkers.length <= 18)) {
+            const spr = makeLabelSprite(mk.name, col, `f${mk.frame}`);
+            spr.position.set(mk.pos[0], mk.pos[1] + 240, mk.pos[2]);
+            spr.renderOrder = 24;
+            st.routeGroup.add(spr);
+          }
+        }
+      }
+
+      // If no ROM level collision mesh is present, auto-fit camera onto the route!
+      const key = `${level}:${area || 1}`;
+      if (!st.geomMesh && st.focusedForLevel !== key && st.routeGroup.children.length > 0) {
+        const box = new THREE.Box3().setFromObject(st.routeGroup);
+        if (!box.isEmpty()) st.fitCamera(box);
+      }
+    }
+
+    if (typeof window !== 'undefined') {
+      window.__venturiMapDebug = {
+        ...(window.__venturiMapDebug || {}),
+        level,
+        area,
+        starId: selectedStar?.id || null,
+        segmentCount: showRoute ? (starRouteSegments?.length || 0) : 0,
+        totalVertices,
+        maxSegmentStep: Math.round(maxStep),
+        timeColorRoute: useTimeColor,
+        showRoute,
+      };
+    }
+  }, [
+    starRouteSegments,
+    starLensMarkers,
+    selectedStar,
+    selectedFacetId,
+    level,
+    area,
+    toggles.showRoute,
+    toggles.timeColorRoute,
+    toggles.showLensMarkers,
+    toggles.showLabels,
+  ]);
+
+  // 6c. Rebuild Active Frame Cursor on the 3D Star Route
+  useEffect(() => {
+    const st = threeRef.current;
+    if (!st) return;
+    disposeGroup(st.cursorGroup);
+
+    const onThisArea = activeSample && activeSample.level === level && activeSample.area === area;
+    if (onThisArea) {
+      const col = toggles.timeColorRoute !== false ? hexForTime(activeSample.t) : '#22d3ee';
+      const core = new THREE.Mesh(
+        new THREE.SphereGeometry(118, 20, 14),
+        new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false }),
+      );
+      core.position.set(activeSample.x, activeSample.y + 62, activeSample.z);
+      core.renderOrder = 30;
+
+      const halo = new THREE.Mesh(
+        new THREE.RingGeometry(155, 225, 32),
+        new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide, depthTest: false }),
+      );
+      halo.rotation.x = -Math.PI / 2;
+      halo.position.set(activeSample.x, activeSample.y + 58, activeSample.z);
+      halo.renderOrder = 29;
+
+      const pillarGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(activeSample.x, activeSample.y, activeSample.z),
+        new THREE.Vector3(activeSample.x, activeSample.y + 340, activeSample.z),
+      ]);
+      const pillar = new THREE.Line(
+        pillarGeo,
+        new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: 0.9, depthTest: false }),
+      );
+      pillar.renderOrder = 28;
+      st.cursorGroup.add(core, halo, pillar);
+    }
+
+    if (typeof window !== 'undefined') {
+      window.__venturiMapDebug = {
+        ...(window.__venturiMapDebug || {}),
+        activeFrame: activeSample?.frame ?? null,
+        cursorPos: onThisArea
+          ? [Math.round(activeSample.x), Math.round(activeSample.y), Math.round(activeSample.z)]
+          : null,
+      };
+    }
+  }, [activeSample, level, area, toggles.timeColorRoute]);
+
   // 7. Rebuild Selected Cell Highlight & Parent Chain
   useEffect(() => {
     const st = threeRef.current;
@@ -1094,6 +1334,7 @@ export default function Oss2Map3D({
     st.focusedForLevel = null;
     const box = new THREE.Box3();
     if (st.geomMesh && st.geomMesh.visible) box.expandByObject(st.geomMesh);
+    if (st.routeGroup && st.routeGroup.children.length) box.expandByObject(st.routeGroup);
     if (st.pointsObj) box.expandByObject(st.pointsObj);
     if (box.isEmpty() && st.volumesGroup.children.length) box.expandByObject(st.volumesGroup);
     if (box.isEmpty() && st.geomMesh) box.expandByObject(st.geomMesh);
@@ -1113,20 +1354,32 @@ export default function Oss2Map3D({
       <div className="oss2-hud-top">
         <div className="oss2-hud-chip">
           <b>{formatLevelArea(level, area)}</b>
+          {selectedStar && (
+            <>
+              <span className="oss2-muted">·</span>
+              <span style={{ color: '#7dd3fc', fontWeight: 600 }}>{selectedStar.title}</span>
+              <span className="oss2-muted">·</span>
+              <span>{starRouteSegments.length} seg{starRouteSegments.length === 1 ? '' : 's'}</span>
+            </>
+          )}
+          {filteredCells.length > 0 && (
+            <>
+              <span className="oss2-muted">·</span>
+              <span>{formatNum(filteredCells.length)} cells</span>
+            </>
+          )}
           <span className="oss2-muted">·</span>
-          <span>{formatNum(filteredCells.length)} cells shown</span>
-          <span className="oss2-muted">·</span>
-          <span>{facetsInLevel?.length || 0} facets</span>
+          <span>{facetsInLevel?.length || 0} Lenses</span>
           {geomStatus === 'loading' && <span className="oss2-pill dim">Loading ROM mesh…</span>}
           {geomStatus === 'none' && <span className="oss2-pill dim">No collision table</span>}
-          {geomStatus === 'err' && <span className="oss2-pill dim">ROM mesh unavailable</span>}
+          {geomStatus === 'err' && <span className="oss2-pill dim">ROM-less preview</span>}
         </div>
         <div className="oss2-hud-chip oss2-hud-tools">
           {onFit && (
             <button
               className="oss2-btn oss2-hud-btn"
               onClick={onFit}
-              title="Point the camera at the level geometry and cells"
+              title="Point the camera at the level geometry and star route"
             >
               Fit
             </button>
@@ -1144,28 +1397,20 @@ export default function Oss2Map3D({
         </div>
       </div>
 
+      {routeOverlay}
+
       <div className="oss2-hud-bottom">
         <div className="oss2-hud-chip">
           <span className="oss2-swatch" style={{ background: '#34d399' }} /> Lens
-          <span className="oss2-swatch" style={{ background: '#fbbf24' }} /> Side (+n green)
+          <span className="oss2-swatch" style={{ background: '#22d3ee' }} /> RngLens
+          <span className="oss2-swatch" style={{ background: '#fbbf24' }} /> Side
           <span className="oss2-swatch" style={{ background: '#fb7185' }} /> Quest/Boss
           <span className="oss2-swatch" style={{ background: '#facc15' }} /> StarCollect
           <span className="oss2-swatch" style={{ background: '#38bdf8' }} /> Stage Grid
-          <span className="oss2-muted">·</span>
-          <span className="oss2-muted">Color:</span>
-          <b>
-            {{
-              frames: 'Frame (Viridis)',
-              stars: 'Stars',
-              visits: 'Visits (log)',
-              stage: 'Stage / Group',
-              red_coins: 'Red Coins (0→8)',
-            }[toggles.colorBy]}
-          </b>
         </div>
         <div className="oss2-hud-chip oss2-hud-hint">
           <span className="oss2-muted">
-            left drag pan · middle drag ground pan · right drag orbit · wheel zoom · click to inspect
+            left drag pan · middle drag ground pan · right drag orbit · wheel zoom · click Lens/beacon to jump
           </span>
         </div>
       </div>
@@ -1178,7 +1423,26 @@ export default function Oss2Map3D({
             top: Math.max(12, hoverInfo.y - 12),
           }}
         >
-          {hoverInfo.type === 'facet' ? (
+          {hoverInfo.type === 'lens_marker' ? (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3 }}>
+                <span
+                  className="oss2-kind-badge"
+                  style={{
+                    color: kindColor(hoverInfo.marker.kind),
+                    borderColor: kindColor(hoverInfo.marker.kind),
+                  }}
+                >
+                  {hoverInfo.marker.kind}
+                </span>
+                <b>{hoverInfo.marker.name}</b>
+              </div>
+              <div className="oss2-muted">
+                First entry: <b style={{ color: '#fde047' }}>f{formatNum(hoverInfo.marker.frame)}</b> ({formatClock(hoverInfo.marker.frame)})
+              </div>
+              <div className="oss2-muted" style={{ fontSize: 10, marginTop: 2 }}>Click to skip to first entry</div>
+            </>
+          ) : hoverInfo.type === 'facet' ? (
             <>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3 }}>
                 <span

@@ -11,6 +11,7 @@ import {
   replayM64Url,
 } from './api';
 import FacetReplayButtons from './ReplayButtons';
+import { getLensFirstEntry } from './venturiData';
 
 const CARD_W = 244;
 const CARD_H = 104;
@@ -164,6 +165,9 @@ export default function Oss2AtlasExplorer({
   onJumpTo3D,
   onPlayReplay,
   globalConfig,
+  venturiData = null,
+  selectedStarId = null,
+  onJumpLensFirstEntry = null,
 }) {
   const canvasRef = useRef(null);
   const [orientation, setOrientation] = useState('LR');
@@ -310,14 +314,14 @@ export default function Oss2AtlasExplorer({
           className="oss2-input"
           style={{ width: 240 }}
           type="search"
-          placeholder="Search facets, stages, params…"
+          placeholder="Search Lenses, Stages, params…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
         {[
-          ['all', `All (${globalConfig?.total_facets ?? layout.items.length})`],
+          ['all', `All Lenses (${globalConfig?.total_facets ?? layout.items.length})`],
           ['Stage', `Stages (${globalConfig?.total_stages ?? ''})`],
-          ['Lens', 'Lens'],
+          ['Lens', 'Lenses'],
           ['Side', 'Side'],
           ['Quest', 'Quest / Boss'],
           ['Modal', 'Modal'],
@@ -387,6 +391,7 @@ export default function Oss2AtlasExplorer({
               const isDimmed = matchSet != null && !matchSet.has(node.id);
               const cells = node.stats?.cells || 0;
               const bestF = node.stats?.best_frames;
+              const firstEntry = getLensFirstEntry(venturiData, node.id, selectedStarId);
               const pills = gatePillsForNode(node).slice(0, 4);
               const hasKids = (node.children || []).length > 0;
               const isCollapsed = collapsedIds.has(node.id);
@@ -394,13 +399,13 @@ export default function Oss2AtlasExplorer({
               return (
                 <div
                   key={node.id}
-                  className={`oss2-node-card${isSelected ? ' selected' : ''}${isDimmed ? ' dimmed' : ''}${cells > 0 ? ' active-run' : ''}`}
+                  className={`oss2-node-card${isSelected ? ' selected' : ''}${isDimmed ? ' dimmed' : ''}${cells > 0 || firstEntry ? ' active-run' : ''}`}
                   style={{
                     left: x,
                     top: y,
                     width: w,
                     minHeight: h,
-                    borderColor: isSelected ? '#93c5fd' : cells > 0 ? accent : st.border,
+                    borderColor: isSelected ? '#93c5fd' : (cells > 0 || firstEntry?.inSelectedStar) ? accent : st.border,
                   }}
                   onClick={(ev) => {
                     ev.stopPropagation();
@@ -447,17 +452,35 @@ export default function Oss2AtlasExplorer({
                           width: 6,
                           height: 6,
                           borderRadius: '50%',
-                          background: cells > 0 ? '#34d399' : '#475569',
-                          boxShadow: cells > 0 ? '0 0 6px #34d399' : 'none',
+                          background: cells > 0 || firstEntry ? '#34d399' : '#475569',
+                          boxShadow: cells > 0 || firstEntry ? '0 0 6px #34d399' : 'none',
                         }}
                       />
-                      <b style={{ color: cells > 0 ? '#f1f5f9' : '#64748b' }}>
-                        {formatNum(cells)}
-                      </b>{' '}
-                      cells
+                      {cells > 0 ? (
+                        <>
+                          <b style={{ color: '#f1f5f9' }}>{formatNum(cells)}</b> cells
+                        </>
+                      ) : firstEntry ? (
+                        <b style={{ color: firstEntry.inSelectedStar ? '#fde047' : '#7dd3fc' }}>
+                          {firstEntry.framesActive}f hit
+                        </b>
+                      ) : (
+                        <span className="oss2-muted">0 cells</span>
+                      )}
                     </span>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      {bestF != null ? (
+                      {firstEntry && onJumpLensFirstEntry ? (
+                        <button
+                          className={`venturi-jump-pill${firstEntry.inSelectedStar ? ' in-star' : ''}`}
+                          title={`Skip to first entry of ${node.name} at f${firstEntry.frame} (${formatClock(firstEntry.frame)})`}
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            onJumpLensFirstEntry(node.id, { switchTo3D: true });
+                          }}
+                        >
+                          ⏭ f{formatNum(firstEntry.frame)}
+                        </button>
+                      ) : bestF != null ? (
                         <b style={{ color: '#fde047' }}>f{bestF}</b>
                       ) : (
                         <span className="oss2-muted">unvisited</span>
@@ -533,13 +556,25 @@ export default function Oss2AtlasExplorer({
                 </p>
               )}
 
+              {(() => {
+                const entry = getLensFirstEntry(venturiData, selectedNode.id, selectedStarId);
+                return entry && onJumpLensFirstEntry ? (
+                  <button
+                    className="oss2-btn primary"
+                    style={{ width: '100%', padding: '7px 10px', marginTop: 4 }}
+                    onClick={() => onJumpLensFirstEntry(selectedNode.id, { switchTo3D: true })}
+                  >
+                    ⏭ Jump to First Entry · f{formatNum(entry.frame)} ({formatClock(entry.frame)})
+                  </button>
+                ) : null;
+              })()}
               {canJump3D(selectedNode) && (
                 <button
-                  className="oss2-btn primary"
+                  className="oss2-btn"
                   style={{ width: '100%', padding: '7px 10px', marginTop: 4 }}
                   onClick={() => handleJump(selectedNode)}
                 >
-                  🎯 Jump to 3D Volume ({formatLevelArea(
+                  🎯 Jump to 3D Lens Volume ({formatLevelArea(
                     selectedNode.kind === 'Stage' ? selectedNode.params?.level : selectedNode.stage?.level,
                     selectedNode.kind === 'Stage' ? selectedNode.params?.area : selectedNode.stage?.area,
                   )})

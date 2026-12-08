@@ -186,10 +186,22 @@ export const QUEST_KINDS = new Set([
   'PurpleSwitchPress',
 ]);
 
+export const LENS_KINDS = new Set([
+  'Lens',
+  'RngLens',
+  'PhaseLens',
+  'LooseCoin',
+  'TechThiBlj',
+  'TechHyperWalk',
+  'TechVcutmBasementSblj',
+  'ClockHand',
+  'MoneybagDupeFacet',
+]);
+
 export function kindCategory(kind) {
   if (kind === 'Root') return 'Root';
   if (kind === 'Stage') return 'Stage';
-  if (kind === 'Lens') return 'Lens';
+  if (LENS_KINDS.has(kind)) return 'Lens';
   if (kind === 'Side') return 'Side';
   if (MODAL_KINDS.has(kind)) return 'Modal';
   return 'Quest';
@@ -206,6 +218,12 @@ export const CATEGORY_STYLE = {
 
 export function kindColor(kind) {
   if (kind === 'StarCollect') return '#facc15';
+  if (kind === 'RngLens') return '#22d3ee';
+  if (kind === 'PhaseLens') return '#a78bfa';
+  if (kind === 'LooseCoin') return '#f59e0b';
+  if (kind === 'TechThiBlj' || kind === 'TechHyperWalk' || kind === 'TechVcutmBasementSblj') return '#f472b6';
+  if (kind === 'KoopaRaceReachFlag' || kind === 'KoopaRaceClaim') return '#4ade80';
+  if (kind === 'WigglerStomp' || kind === 'FirePiranhaHit') return '#fb923c';
   if (kind === 'Boss' || kind === 'BossHit' || kind === 'WhompKingPound') return '#f43f5e';
   if (kind === 'PurpleSwitchPress') return '#c084fc';
   if (kind === 'MipsCatch' || kind === 'NpcTalk') return '#f472b6';
@@ -274,11 +292,12 @@ export function getFacetVolumeInfo(node) {
   const p = node.params || {};
   const st = node.stats || {};
 
-  if (kind === 'Lens') {
-    if (Array.isArray(p.center) && p.center.length === 3) {
+  if (kind === 'Lens' || kind === 'RngLens' || kind === 'PhaseLens' || kind === 'ClockHand' || kind === 'MoneybagDupeFacet') {
+    const c = Array.isArray(p.center) && p.center.length === 3 ? p.center : Array.isArray(p.pos) && p.pos.length === 3 ? p.pos : null;
+    if (c) {
       return {
         type: 'lens_sphere',
-        center: p.center,
+        center: c,
         radius: Number(p.radius) || 400,
         liveAnchored: false,
       };
@@ -302,6 +321,15 @@ export function getFacetVolumeInfo(node) {
         liveAnchored: false,
       };
     }
+  }
+
+  if (kind === 'LooseCoin' && Array.isArray(p.point) && p.point.length === 3) {
+    return {
+      type: 'lens_sphere',
+      center: p.point,
+      radius: Number(p.near_gate) || 550,
+      liveAnchored: false,
+    };
   }
 
   if (kind === 'Side' && Array.isArray(p.point) && Array.isArray(p.normal)) {

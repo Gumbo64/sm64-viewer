@@ -944,3 +944,256 @@
   background: rgba(245, 158, 11, 0.32);
   color: #ffffff;
 }
+
+/* --- Venturi Time-Colored Route Timeline, Jump Pills & Live WASM Dock --- */
+
+.venturi-timeline-overlay {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 16;
+}
+
+.venturi-timeline-card {
+  pointer-events: auto;
+  background: rgba(10, 14, 24, 0.9);
+  border: 1px solid #2b3a58;
+  border-radius: 9px;
+  padding: 8px 11px;
+  backdrop-filter: blur(8px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.venturi-tl-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.venturi-scrubber-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.venturi-scrubber-track {
+  position: relative;
+  height: 18px;
+  border-radius: 6px;
+  background: #0d1322;
+  border: 1px solid #24324d;
+  cursor: pointer;
+  overflow: visible;
+}
+
+.venturi-scrubber-gradient {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  top: 6px;
+  height: 5px;
+  border-radius: 999px;
+  opacity: 0.92;
+  pointer-events: none;
+}
+
+.venturi-scrubber-tick {
+  position: absolute;
+  top: 2px;
+  width: 6px;
+  height: 12px;
+  transform: translateX(-50%);
+  border: 1px solid rgba(7, 10, 16, 0.85);
+  border-radius: 2px;
+  padding: 0;
+  cursor: pointer;
+  opacity: 0.88;
+  z-index: 2;
+}
+
+.venturi-scrubber-tick:hover,
+.venturi-scrubber-tick.active {
+  transform: translateX(-50%) scaleY(1.25);
+  opacity: 1;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.8);
+  z-index: 4;
+}
+
+.venturi-scrubber-thumb {
+  position: absolute;
+  top: -1px;
+  width: 10px;
+  height: 18px;
+  transform: translateX(-50%);
+  background: #ffffff;
+  border: 2px solid #22d3ee;
+  border-radius: 3px;
+  pointer-events: none;
+  z-index: 5;
+  box-shadow: 0 0 10px rgba(34, 211, 238, 0.85);
+}
+
+.venturi-scrubber-range {
+  width: 100%;
+  height: 12px;
+  margin: 0;
+  accent-color: #22d3ee;
+  cursor: pointer;
+}
+
+.venturi-tl-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11px;
+}
+
+.venturi-legend-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.venturi-legend-swatch {
+  display: inline-block;
+  width: 96px;
+  height: 7px;
+  border-radius: 999px;
+}
+
+.venturi-subareas {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.venturi-subarea-btn {
+  background: #141c2e;
+  border: 1px solid #2c3d5e;
+  color: #cbd5e1;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  cursor: pointer;
+}
+
+.venturi-subarea-btn:hover {
+  background: #1d2a45;
+  color: #ffffff;
+}
+
+.venturi-subarea-btn.active {
+  background: rgba(6, 182, 212, 0.22);
+  border-color: #22d3ee;
+  color: #e0f2fe;
+  font-weight: 700;
+}
+
+.venturi-jump-pill {
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+  border-radius: 999px;
+  padding: 1px 6px;
+  font-size: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.venturi-jump-pill:hover {
+  background: rgba(56, 189, 248, 0.28);
+  color: #ffffff;
+}
+
+.venturi-jump-pill.in-star {
+  background: rgba(250, 204, 21, 0.18);
+  border-color: rgba(250, 204, 21, 0.55);
+  color: #fde047;
+  font-weight: 600;
+}
+
+.venturi-jump-pill.in-star:hover {
+  background: rgba(250, 204, 21, 0.32);
+  color: #ffffff;
+}
+
+.venturi-live-dock {
+  pointer-events: auto;
+  align-self: flex-end;
+  width: 312px;
+  background: rgba(10, 14, 24, 0.95);
+  border: 1px solid #33476b;
+  border-radius: 9px;
+  overflow: hidden;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.6);
+}
+
+.venturi-live-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  background: #111829;
+  border-bottom: 1px solid #24324d;
+}
+
+.venturi-live-frame-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.venturi-live-iframe {
+  width: 310px;
+  height: 232px;
+  border: 0;
+  background: #000000;
+  display: block;
+}
+
+.venturi-prewarm-bar {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.84);
+  color: #7dd3fc;
+  font-size: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  pointer-events: none;
+}
+
+.venturi-live-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px;
+  background: #0c111e;
+  border-top: 1px solid #1e293b;
+  font-size: 10.5px;
+  color: #cbd5e1;
+}
+
+.venturi-live-norom {
+  padding: 12px;
+  font-size: 11.5px;
+}
