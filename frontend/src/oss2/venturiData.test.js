@@ -236,4 +236,16 @@ test('bundled route_gates.json has Frame-0 US & JP gate precision, 3D crit coord
   const jpWf100 = gates.jp.visits.find((v) => v.name === 'WF:100c+WF:S4');
   assert.ok(jpWf100 && jpWf100.gpu_basin, 'JP WF:100c must attach GPU basin pass-rate metadata');
   assert.ok(jpWf100.manip_spots.length >= 1, 'JP WF:100c must attach mined 0f manip spots');
+
+  // Verify v78 RngLens upgrade: >= 45 JP / >= 49 US, exact AABB min/max boxes on TTC, and mid-level passing basins
+  assert.ok(gates.jp.rng_lenses.length >= 45, `Expected >= 45 JP RngLens volumes (v78), got ${gates.jp.rng_lenses.length}`);
+  assert.ok(gates.us.rng_lenses.length >= 49, `Expected >= 49 US RngLens volumes (v78), got ${gates.us.rng_lenses.length}`);
+  const jpBoxes = gates.jp.rng_lenses.filter((r) => r.shape === 'box' && Array.isArray(r.min) && Array.isArray(r.max));
+  const usBoxes = gates.us.rng_lenses.filter((r) => r.shape === 'box' && Array.isArray(r.min) && Array.isArray(r.max));
+  assert.ok(jpBoxes.length >= 4, `Expected >= 4 JP AABB box RngLens volumes, got ${jpBoxes.length}`);
+  assert.ok(usBoxes.length >= 4, `Expected >= 4 US AABB box RngLens volumes, got ${usBoxes.length}`);
+  const jpMidCount = gates.jp.visits.filter((v) => v.mid_basin).length;
+  const usMidCount = gates.us.visits.filter((v) => v.mid_basin).length;
+  assert.ok(jpMidCount >= 5, `Expected >= 5 JP mid-level basins attached, got ${jpMidCount}`);
+  assert.ok(usMidCount >= 5, `Expected >= 5 US mid-level basins attached, got ${usMidCount}`);
 });

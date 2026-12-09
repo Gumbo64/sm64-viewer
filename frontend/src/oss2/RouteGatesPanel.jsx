@@ -528,7 +528,12 @@ export default function RouteGatesPanel({
                   <div><b>RNG:</b> {v.rng_class} ({v.rng_precision})</div>
                   {v.gpu_basin && (
                     <div className="oss2-mono" style={{ color: '#67e8f9', fontSize: 11 }}>
-                      GPU Basin: {v.gpu_basin.passing_seeds}/{v.gpu_basin.screened_seeds} ({v.gpu_basin.pass_rate_pct}%) @ f{v.gpu_basin.probe_frame}
+                      Entry GPU Basin: {v.gpu_basin.passing_seeds}/{v.gpu_basin.screened_seeds} ({v.gpu_basin.pass_rate_pct}%) @ f{v.gpu_basin.probe_frame}
+                    </div>
+                  )}
+                  {v.mid_basin && (
+                    <div className="oss2-mono" style={{ color: '#34d399', fontSize: 11 }}>
+                      Mid-Level Basin: {v.mid_basin.passing_seeds}/{v.mid_basin.screened_seeds} ({v.mid_basin.pass_rate_pct}%) @ f{v.mid_basin.frame} (rel+{v.mid_basin.rel})
                     </div>
                   )}
                   <div><b>GT:</b> {v.gt_class} ({v.gt_precision})</div>
@@ -546,8 +551,27 @@ export default function RouteGatesPanel({
               </div>
             </div>
 
-            {(v.rng_crit || v.gt_crit || v.rng_lenses?.length > 0 || v.manip_spots?.length > 0) && (
+            {(v.rng_crit || v.gt_crit || v.mid_basin || v.rng_lenses?.length > 0 || v.manip_spots?.length > 0) && (
               <div className="vg-detail-spots">
+                {v.mid_basin?.pos && (
+                  <button
+                    className="vg-spot-chip pin-lens"
+                    onClick={() =>
+                      onFocusPoint?.({
+                        rom: romKey,
+                        visit: v,
+                        frame: v.mid_basin.frame,
+                        level: v.mid_basin.level,
+                        area: v.mid_basin.area,
+                        pos: v.mid_basin.pos,
+                        label: v.mid_basin.lens_name || `${v.name} Mid Basin`,
+                        kind: 'rng_lens',
+                      })
+                    }
+                  >
+                    🩵 Mid Basin {v.mid_basin.passing_seeds}/{v.mid_basin.screened_seeds} ({v.mid_basin.pass_rate_pct}%) @ f{v.mid_basin.frame}
+                  </button>
+                )}
                 {v.rng_crit && (
                   <button
                     className="vg-spot-chip pin-rng"

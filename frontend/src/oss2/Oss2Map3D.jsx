@@ -1563,27 +1563,70 @@ export default function Oss2Map3D({
         );
       }
 
-      // Cyan choke spheres for RngLens nodes (especially helpful when inspecting US RngLens spheres on JP atlas!)
+      // Cyan choke volumes for RngLens nodes: render AABB min/max accurately as wireframe boxes,
+      // and spherical RngLens nodes as wireframe spheres!
       for (const rl of gateMarkers.rngLenses || []) {
-        if (rl.level !== level || rl.area !== area || !Array.isArray(rl.center)) continue;
+        if (rl.level !== level || rl.area !== area) continue;
+        const hasBox = Array.isArray(rl.min) && rl.min.length === 3 && Array.isArray(rl.max) && rl.max.length === 3;
+        if (!hasBox && !Array.isArray(rl.center)) continue;
         lensCount += 1;
-        const [cx, cy, cz] = rl.center;
-        const r = Math.max(120, Number(rl.radius) || 350);
-        const sph = new THREE.Mesh(
-          new THREE.SphereGeometry(r, 20, 14),
-          new THREE.MeshBasicMaterial({
-            color: '#06b6d4',
-            transparent: true,
-            opacity: rl.active ? 0.2 : 0.1,
-            wireframe: true,
-            depthWrite: false,
-          }),
-        );
-        sph.position.set(cx, cy, cz);
-        sph.renderOrder = 16;
-        sph.userData = { venturiGateMarker: { ...rl, pos: rl.center, kind: 'rng_lens', label: rl.name } };
-        st.gatesGroup.add(sph);
-        st.pickableGateMarkers.push({ mesh: sph, marker: { ...rl, pos: rl.center, kind: 'rng_lens', label: rl.name } });
+        if (hasBox) {
+          const sx = Math.max(40, Math.abs(rl.max[0] - rl.min[0]));
+          const sy = Math.max(40, Math.abs(rl.max[1] - rl.min[1]));
+          const sz = Math.max(40, Math.abs(rl.max[2] - rl.min[2]));
+          const cx = (rl.min[0] + rl.max[0]) * 0.5;
+          const cy = (rl.min[1] + rl.max[1]) * 0.5;
+          const cz = (rl.min[2] + rl.max[2]) * 0.5;
+          const boxGeo = new THREE.BoxGeometry(sx, sy, sz);
+          const boxMesh = new THREE.Mesh(
+            boxGeo,
+            new THREE.MeshBasicMaterial({
+              color: '#06b6d4',
+              transparent: true,
+              opacity: rl.active ? 0.14 : 0.08,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            }),
+          );
+          boxMesh.position.set(cx, cy, cz);
+          boxMesh.renderOrder = 16;
+          const mkMeta = { ...rl, pos: [cx, cy, cz], kind: 'rng_lens', label: rl.name };
+          boxMesh.userData = { venturiGateMarker: mkMeta };
+          st.gatesGroup.add(boxMesh);
+          st.pickableGateMarkers.push({ mesh: boxMesh, marker: mkMeta });
+
+          const edges = new THREE.LineSegments(
+            new THREE.EdgesGeometry(boxGeo),
+            new THREE.LineBasicMaterial({
+              color: '#22d3ee',
+              transparent: true,
+              opacity: rl.active ? 0.82 : 0.52,
+              depthWrite: false,
+            }),
+          );
+          edges.position.set(cx, cy, cz);
+          edges.renderOrder = 17;
+          st.gatesGroup.add(edges);
+        } else {
+          const [cx, cy, cz] = rl.center;
+          const r = Math.max(120, Number(rl.radius) || 350);
+          const sph = new THREE.Mesh(
+            new THREE.SphereGeometry(r, 20, 14),
+            new THREE.MeshBasicMaterial({
+              color: '#06b6d4',
+              transparent: true,
+              opacity: rl.active ? 0.2 : 0.1,
+              wireframe: true,
+              depthWrite: false,
+            }),
+          );
+          sph.position.set(cx, cy, cz);
+          sph.renderOrder = 16;
+          const mkMeta = { ...rl, pos: rl.center, kind: 'rng_lens', label: rl.name };
+          sph.userData = { venturiGateMarker: mkMeta };
+          st.gatesGroup.add(sph);
+          st.pickableGateMarkers.push({ mesh: sph, marker: mkMeta });
+        }
       }
     }
 

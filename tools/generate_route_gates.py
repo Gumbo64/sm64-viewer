@@ -260,13 +260,19 @@ def load_gpu_basins() -> list[dict]:
     out = []
     if not GPU_GATES_DIR.exists():
         return out
-    for fp in sorted(glob.glob(str(GPU_GATES_DIR / "basin_*.json"))):
-        try:
-            d = json.loads(Path(fp).read_text(encoding="utf-8"))
-            d["_file"] = Path(fp).name
-            out.append(d)
-        except Exception:
-            pass
+    patterns = [
+        str(GPU_GATES_DIR / "basin_*.json"),
+        str(GPU_GATES_DIR / "basins" / "*.json"),
+    ]
+    for pat in patterns:
+        for fp in sorted(glob.glob(pat)):
+            try:
+                d = json.loads(Path(fp).read_text(encoding="utf-8"))
+                d["_file"] = Path(fp).name
+                d["_is_mid"] = ("sweet_spot" in d) or ("_mid" in Path(fp).name)
+                out.append(d)
+            except Exception:
+                pass
     return out
 
 
@@ -300,16 +306,19 @@ def load_rng_lenses(rom: str) -> list[dict]:
             }
         if node.get("kind") == "RngLens":
             p = node.get("params") or {}
+            has_aabb = isinstance(p.get("min"), list) and len(p["min"]) == 3 and isinstance(p.get("max"), list) and len(p["max"]) == 3
+            aabb_min = [round(float(x)) for x in p["min"]] if has_aabb else None
+            aabb_max = [round(float(x)) for x in p["max"]] if has_aabb else None
             c = p.get("center")
-            if not c and isinstance(p.get("min"), list) and isinstance(p.get("max"), list):
+            if not c and has_aabb:
                 c = [
-                    round((p["min"][0] + p["max"][0]) * 0.5),
-                    round((p["min"][1] + p["max"][1]) * 0.5),
-                    round((p["min"][2] + p["max"][2]) * 0.5),
+                    round((aabb_min[0] + aabb_max[0]) * 0.5),
+                    round((aabb_min[1] + aabb_max[1]) * 0.5),
+                    round((aabb_min[2] + aabb_max[2]) * 0.5),
                 ]
             r = p.get("radius")
-            if r is None and isinstance(p.get("min"), list) and isinstance(p.get("max"), list):
-                r = round(max(abs(p["max"][i] - p["min"][i]) for i in range(3)) * 0.5)
+            if r is None and has_aabb:
+                r = round(max(abs(aabb_max[i] - aabb_min[i]) for i in range(3)) * 0.5)
             lv = p.get("level") if p.get("level") is not None else (st["level"] if st else None)
             ar = p.get("area") if p.get("area") is not None else (st["area"] if st else 1)
             tseeds = p.get("target_seeds") or []
@@ -318,6 +327,9 @@ def load_rng_lenses(rom: str) -> list[dict]:
                 "stage": st["name"] if st else None,
                 "level": lv,
                 "area": ar if ar is not None else 1,
+                "shape": "box" if has_aabb else "sphere",
+                "min": aabb_min,
+                "max": aabb_max,
                 "center": [round(float(x)) for x in c] if isinstance(c, list) and len(c) == 3 else None,
                 "radius": round(float(r)) if r is not None else 400,
                 "min_stars": p.get("min_stars") if p.get("min_stars") is not None else (st["min_stars"] if st else None),
@@ -896,22 +908,42 @@ def classify_visit(
     rng_trials = meas["rng_trials"]
     dgt_res = meas["dgt_results"]
 
-    # Attach GPU basin data if available for this ROM + visit
+    # Attach GPU entry basin AND mid-level sweet-spot basin data if available for this ROM + visit
     gpu_match = None
+    mid_basin = None
     for gb in gpu_basins:
         if gb.get("rom") != rom:
+            continue
+        if gb.get("_is_mid") and isinstance(gb.get("sweet_spot"), dict):
+            ss = gb["sweet_spot"]
+            sf = ss.get("frame")
+            if sf is not None and v["entry_f"] <= sf <= v["exit_f"] and (gb.get("level") is None or gb.get("level") == v["level"]):
+                mid_basin = {
+                    "file": gb["_file"],
+                    "frame": int(sf),
+                    "rel": ss.get("rel"),
+                    "level": int(ss.get("level", v["level"])),
+                    "area": int(ss.get("area", v["area"])),
+                    "pos": [round(float(x)) for x in ss["pos"]] if isinstance(ss.get("pos"), list) else None,
+                    "screened_seeds": gb.get("screened"),
+                    "passing_seeds": gb.get("passing_count"),
+                    "pass_rate_pct": gb.get("pass_rate_pct"),
+                    "lens_name": (gb.get("rng_lens") or {}).get("name"),
+                }
             continue
         ef = gb.get("exit_frame")
         pf = (gb.get("probe_state") or {}).get("frame")
         if (ef is not None and abs(ef - v["exit_f"]) <= 60) or (pf is not None and v["entry_f"] - 120 <= pf <= v["entry_f"] + 30):
-            gpu_match = {
+            cand = {
                 "file": gb["_file"],
                 "probe_frame": pf,
                 "screened_seeds": gb.get("screened_seeds"),
                 "passing_seeds": gb.get("unique_passing_seeds"),
                 "pass_rate_pct": gb.get("pass_rate_pct"),
             }
-            break
+            # Prefer larger screened sample if multiple entry basins match (e.g., 11k over 2k)
+            if gpu_match is None or (cand.get("screened_seeds") or 0) > (gpu_match.get("screened_seeds") or 0):
+                gpu_match = cand
 
     # RNG classification
     if rng_pass == rng_trials:
@@ -1001,9 +1033,13 @@ def classify_visit(
                 "name": rl["name"],
                 "level": rl["level"],
                 "area": rl["area"],
+                "shape": rl["shape"],
+                "min": rl["min"],
+                "max": rl["max"],
                 "center": rl["center"],
                 "radius": rl["radius"],
                 "target_seeds": rl["target_seeds"],
+                "target_seed_count": rl["target_seed_count"],
                 "gt_mod": rl["gt_mod"],
                 "scope": "pre-painting" if pre_painting and not in_level else "in-level",
             })
@@ -1050,6 +1086,7 @@ def classify_visit(
         "rng_precision": rng_precision,
         "rng_crit": meas["rng_crit"],
         "gpu_basin": gpu_match,
+        "mid_basin": mid_basin,
         "dgt_results": dgt_res,
         "gt_invariant": gt_invariant,
         "gt1_fragile": gt1_fragile,
