@@ -60,6 +60,10 @@
     "url": "?m64=replays/obrrt2/us-120star-wr-2026-12-09-128804.m64&start=127450&land=125950&version=us&title=US%20120%E2%98%85%20WR%20Grand%20Star%20(128%2C804f)"
    },
    {
+    "label": "Compare Side-by-Side vs Old US 7310M (-4f Pause Skip at RR:S1)",
+    "url": "?delta=1&left=us_wr&right=us_7310m&star=RR:0x01"
+   },
+   {
     "label": "Download .m64 (Mupen64-rr / TASVideos)",
     "url": "replays/obrrt2/us-120star-wr-2026-12-09-128804.m64",
     "download": "us-120star-wr-2026-12-09-128804.m64"
@@ -76,10 +80,10 @@
   ]
  },
  {
-  "date": "2026-12-07",
-  "title": "JP 120-star run, live master: 129,270 frames (71:49.0), Grand Star",
-  "description": "Live Japanese-ROM 120-star master, from power-on to the Grand Star, 129,270 frames (71:49.0). That is +462 frames (15.4s) vs the US TASVideos 7310M WR (128,808 frames). Built with oss2 (atlas_search) and Frame-0 splicing, zero RAM edits: 120 stars at frame 127,967, Grand Star at 129,270. Plays on the JP ROM.",
-  "file": "obrrt2/jp120-live-129270.m64",
+  "date": "2026-12-09",
+  "title": "JP 120-star run, live master: 129,266 frames (71:48.9), Grand Star",
+  "description": "Live Japanese-ROM 120-star master, from power-on to the Grand Star, 129,266 frames (71:48.9). That is +458 frames (15.3s) vs Old US 7310M (128,808 frames) and +462 frames (15.4s) vs the New US 120-star WR (128,804 frames). Built with Venturi (atlas_search) and Frame-0 splicing, zero RAM edits: 120 stars at frame 127,963, Grand Star at 129,266. Plays on the JP ROM.",
+  "file": "obrrt2/jp120-live-129266.m64",
   "start": 0,
   "important": true,
   "links": [

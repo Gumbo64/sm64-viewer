@@ -204,10 +204,15 @@ export default function DualPlayer({
     [starUnmerged, unmId],
   );
 
+  const leftRun = data.left_run || data.jp_master;
+  const rightRun = data.right_run || data.us_ref;
+  const leftShort = leftRun.short || (leftRun.version === 'jp' ? 'Merged JP' : 'US Left');
+  const rightShort = rightRun.short || (rightRun.version === 'us' ? 'US 7310M' : 'JP Right');
+
   const config = useMemo(() => {
     if (!star) return null;
-    const jpFile = `${BASE}replays/${data.jp_master.file}`;
-    const usFile = `${BASE}replays/${data.us_ref.file}`;
+    const leftFile = `${BASE}replays/${leftRun.file}`;
+    const rightFile = `${BASE}replays/${rightRun.file}`;
 
     if (pair === 'unm-jp' && activeUnmerged) {
       const div = activeUnmerged.divergence_vs_master;
@@ -225,11 +230,11 @@ export default function DualPlayer({
           starFrame: activeUnmerged.cand_star_frame,
         },
         right: {
-          title: `Merged JP: ${star.course} ${star.star_label}`,
-          shortLabel: 'Merged JP',
-          fileRel: data.jp_master.file,
-          url: jpFile,
-          version: 'jp',
+          title: `${leftShort}: ${star.course} ${star.star_label}`,
+          shortLabel: leftShort,
+          fileRel: leftRun.file,
+          url: leftFile,
+          version: leftRun.version || 'jp',
           alignFrame: div.align_b,
           safeLand: div.safe_land_b ?? Math.max(0, div.align_b - 60),
           starFrame: activeUnmerged.master_star_frame,
@@ -253,11 +258,11 @@ export default function DualPlayer({
           starFrame: activeUnmerged.cand_star_frame,
         },
         right: {
-          title: `US 7310M: ${star.course} ${star.star_label}`,
-          shortLabel: 'US 7310M',
-          fileRel: data.us_ref.file,
-          url: usFile,
-          version: 'us',
+          title: `${rightShort}: ${star.course} ${star.star_label}`,
+          shortLabel: rightShort,
+          fileRel: rightRun.file,
+          url: rightFile,
+          version: rightRun.version || 'us',
           alignFrame: div.align_b,
           safeLand: div.safe_land_b ?? Math.max(0, div.align_b - 60),
           starFrame: star.us.star_frame,
@@ -270,27 +275,27 @@ export default function DualPlayer({
       pair: 'jp-us',
       div,
       left: {
-        title: `Merged JP: ${star.course} ${star.star_label}`,
-        shortLabel: 'Merged JP',
-        fileRel: data.jp_master.file,
-        url: jpFile,
-        version: 'jp',
+        title: `${leftShort}: ${star.course} ${star.star_label}`,
+        shortLabel: leftShort,
+        fileRel: leftRun.file,
+        url: leftFile,
+        version: leftRun.version || 'jp',
         alignFrame: div.align_a,
         safeLand: div.safe_land_a ?? Math.max(0, div.align_a - 60),
         starFrame: star.jp.star_frame,
       },
       right: {
-        title: `US 7310M: ${star.course} ${star.star_label}`,
-        shortLabel: 'US 7310M',
-        fileRel: data.us_ref.file,
-        url: usFile,
-        version: 'us',
+        title: `${rightShort}: ${star.course} ${star.star_label}`,
+        shortLabel: rightShort,
+        fileRel: rightRun.file,
+        url: rightFile,
+        version: rightRun.version || 'us',
         alignFrame: div.align_b,
         safeLand: div.safe_land_b ?? Math.max(0, div.align_b - 60),
         starFrame: star.us.star_frame,
       },
     };
-  }, [star, pair, activeUnmerged, data]);
+  }, [star, pair, activeUnmerged, leftRun, rightRun, leftShort, rightShort]);
 
   const leftIframeRef = useRef(null);
   const rightIframeRef = useRef(null);
@@ -710,7 +715,7 @@ export default function DualPlayer({
               className={`seg-btn${pair === 'jp-us' ? ' active' : ''}`}
               onClick={() => setPair('jp-us')}
             >
-              Merged JP vs US
+              {leftShort} vs {rightShort}
             </button>
             {activeUnmerged && (
               <>
@@ -718,13 +723,13 @@ export default function DualPlayer({
                   className={`seg-btn seg-unm${pair === 'unm-jp' ? ' active' : ''}`}
                   onClick={() => setPair('unm-jp')}
                 >
-                  Unmerged ({activeUnmerged.save_frames}f) vs JP
+                  Unmerged ({activeUnmerged.save_frames}f) vs {leftShort}
                 </button>
                 <button
                   className={`seg-btn seg-unm${pair === 'unm-us' ? ' active' : ''}`}
                   onClick={() => setPair('unm-us')}
                 >
-                  Unmerged vs US
+                  Unmerged vs {rightShort}
                 </button>
               </>
             )}

@@ -36,28 +36,43 @@ import math
 import shutil
 from pathlib import Path
 
-OSS2_ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+OSS2_ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 sys.path.insert(0, str(OSS2_ROOT / "tools"))
 
-from oss2_cli import (  # noqa: E402
-    ACT_NAMES,
-    Emu,
-    HUB_LEVELS,
-    LEVEL_NAMES,
-    MAIN_COURSE_LEVELS,
-    load_power_on_movie,
-    next_save_bits,
-)
+try:
+    from venturi_cli import (  # noqa: E402
+        ACT_NAMES,
+        Emu,
+        HUB_LEVELS,
+        LEVEL_NAMES,
+        MAIN_COURSE_LEVELS,
+        load_power_on_movie,
+        next_save_bits,
+    )
+except ImportError:
+    from oss2_cli import (  # noqa: E402
+        ACT_NAMES,
+        Emu,
+        HUB_LEVELS,
+        LEVEL_NAMES,
+        MAIN_COURSE_LEVELS,
+        load_power_on_movie,
+        next_save_bits,
+    )
 
 VIEWER_ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_PUBLIC = VIEWER_ROOT / "frontend" / "public"
 REPLAYS_OBRRT2 = FRONTEND_PUBLIC / "replays" / "obrrt2"
 REPLAYS_UNMERGED = REPLAYS_OBRRT2 / "unmerged"
-DELTA_JSON_OUT = FRONTEND_PUBLIC / "delta" / "star_delta.json"
+DELTA_DIR = FRONTEND_PUBLIC / "delta"
+DELTA_JSON_OUT = DELTA_DIR / "star_delta.json"
+DELTA_US_WR_VS_7310M_OUT = DELTA_DIR / "star_delta_us_wr_vs_7310m.json"
+DELTA_JP_VS_US_WR_OUT = DELTA_DIR / "star_delta_jp_vs_us_wr.json"
 INDEX_JSON = FRONTEND_PUBLIC / "replays" / "index.json"
 
 DEFAULT_JP_MASTER = OSS2_ROOT / "runs/ds_swarm/master_live_120star_jp.m64"
 DEFAULT_US_REF = Path("/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64")
+DEFAULT_US_WR = REPLAYS_OBRRT2 / "us-120star-wr-2026-12-09-128804.m64"
 
 COURSE_FULL_NAMES = {
     "BOB": "Bob-omb Battlefield",
@@ -643,6 +658,7 @@ def compute_visit_divergence(
     label_a: str = "JP",
     label_b: str = "US",
     align_mode: str = "spawn",
+    same_rom: bool = False,
 ):
     """Compute frame-exact divergence events and compact divergence curve for two visits."""
     if align_mode == "load" and v_a.get("load_frame") and v_b.get("load_frame"):
@@ -742,7 +758,8 @@ def compute_visit_divergence(
                 peak_dist = dist
                 peak_pos = (rel, fa, fb, dist, acts_a[fa], acts_b[fb])
 
-            # Dialog / time_stop block tracking
+            # Dialog / pause / time_stop block tracking
+            min_ts_dur = 2 if same_rom else 8
             side = 1 if (tsa and not tsb) else (-1 if (tsb and not tsa) else 0)
             if side != 0:
                 d_here = dlg_a[fa] if side == 1 else dlg_b[fb]
@@ -752,7 +769,7 @@ def compute_visit_divergence(
                     ts_mismatch_dlg = d_here
                 elif side != ts_mismatch_side:
                     dur = rel - ts_mismatch_start
-                    if dur >= 8:
+                    if dur >= min_ts_dur:
                         dialog_blocks.append((ts_mismatch_start, dur, ts_mismatch_side, ts_mismatch_dlg))
                     ts_mismatch_start = rel
                     ts_mismatch_side = side
@@ -762,7 +779,7 @@ def compute_visit_divergence(
             else:
                 if ts_mismatch_start is not None:
                     dur = rel - ts_mismatch_start
-                    if dur >= 8:
+                    if dur >= min_ts_dur:
                         dialog_blocks.append((ts_mismatch_start, dur, ts_mismatch_side, ts_mismatch_dlg))
                     ts_mismatch_start = None
                     ts_mismatch_side = None
@@ -778,23 +795,35 @@ def compute_visit_divergence(
 
     if ts_mismatch_start is not None:
         dur = common_len - ts_mismatch_start
-        if dur >= 8:
+        if dur >= (2 if same_rom else 8):
             dialog_blocks.append((ts_mismatch_start, dur, ts_mismatch_side, ts_mismatch_dlg))
 
     # 2. First input divergence
     if first_inp is not None:
         rel, fa, fb, dist, aa, ab = first_inp
+        start_a = bool((pads_a[fa] >> 16) & 0x1000) if fa < max_a else False
+        start_b = bool((pads_b[fb] >> 16) & 0x1000) if fb < max_b else False
+        if start_a != start_b:
+            pauser = label_a if start_a else label_b
+            skipper = label_b if start_a else label_a
+            inp_label = f"Pause skipped (+{rel}f)"
+            inp_detail = f"{pauser} presses START (pause menu) at f{fa if start_a else fb} while {skipper} skips pausing (+{rel}f)"
+            inp_sev = "high"
+        else:
+            inp_label = f"First input diff (+{rel}f)"
+            inp_detail = f"Inputs diverge at +{rel}f ({label_a} f{fa} vs {label_b} f{fb})"
+            inp_sev = "info"
         events.append({
             "kind": "first_input_div",
-            "label": f"First input diff (+{rel}f)",
-            "detail": f"Inputs diverge at +{rel}f ({label_a} f{fa} vs {label_b} f{fb})",
+            "label": inp_label,
+            "detail": inp_detail,
             "rel_frame": rel,
             "a_frame": fa,
             "b_frame": fb,
             "dist": round(dist, 1),
             "a_action": act_name(aa),
             "b_action": act_name(ab),
-            "severity": "info",
+            "severity": inp_sev,
         })
 
     # 3. First 3D position divergence (> 20u)
@@ -813,25 +842,31 @@ def compute_visit_divergence(
             "severity": "warn" if peak_dist < 250 else "high",
         })
 
-    # 4. Top dialog / time-stop spikes (keep top 2 longest blocks)
+    # 4. Top dialog / pause / time-stop spikes (keep top 2 longest blocks)
     dialog_blocks.sort(key=lambda x: x[1], reverse=True)
     for rel, dur, side, dlg_id in dialog_blocks[:2]:
         fa = min(max_a, a0 + rel)
         fb = min(max_b, b0 + rel)
         who = label_a if side == 1 else label_b
         sign = "+" if side == 1 else "-"
-        dlg_tag = f" DIALOG_{dlg_id:03d}" if dlg_id >= 0 else ""
+        if dlg_id < 0 and dur <= 12:
+            ev_label = f"Pause menu ({sign}{dur}f)"
+            ev_detail = f"{who} paused / time-stopped for {dur}f starting at +{rel}f ({label_a} f{fa} vs {label_b} f{fb})"
+        else:
+            dlg_tag = f" DIALOG_{dlg_id:03d}" if dlg_id >= 0 else ""
+            ev_label = f"Time-stop/Dialog{dlg_tag} ({sign}{dur}f)"
+            ev_detail = f"{who} paused in dialog/time-stop for {dur}f starting at +{rel}f"
         events.append({
             "kind": "dialog_tax",
-            "label": f"Time-stop/Dialog{dlg_tag} ({sign}{dur}f)",
-            "detail": f"{who} paused in dialog/time-stop for {dur}f starting at +{rel}f",
+            "label": ev_label,
+            "detail": ev_detail,
             "rel_frame": rel,
             "a_frame": fa,
             "b_frame": fb,
             "dist": round(math.dist((px_a[fa], py_a[fa], pz_a[fa]), (px_b[fb], py_b[fb], pz_b[fb])), 1),
             "a_action": act_name(acts_a[fa]),
             "b_action": act_name(acts_b[fb]),
-            "severity": "high" if dur >= 20 else "warn",
+            "severity": "high" if (dur >= 20 or (same_rom and dur >= 2)) else "warn",
         })
 
     # 5. Peak position divergence (if > 30u)
@@ -933,45 +968,19 @@ def update_replays_index(jp_filename: str, jp_frames: int, star120_frame: int, g
     INDEX_JSON.write_text(json.dumps(entries, indent=1) + "\n", encoding="utf-8")
 
 
-def main():
-    ap = argparse.ArgumentParser(description="Generate star_delta.json and copy verified replays for sm64-viewer.")
-    ap.add_argument("--jp-master", type=Path, default=DEFAULT_JP_MASTER)
-    ap.add_argument("--us-ref", type=Path, default=DEFAULT_US_REF)
-    ap.add_argument("--no-copy", action="store_true", help="Skip copying .m64 files into public/replays/")
-    ap.add_argument("--no-index", action="store_true", help="Skip updating public/replays/index.json")
-    args = ap.parse_args()
+def build_pair_payload(
+    pair_id: str,
+    run_a: dict,
+    meta_a: dict,
+    run_b: dict,
+    meta_b: dict,
+    same_rom: bool = False,
+    unmerged_out: list | None = None,
+):
+    """Build a complete 121-star delta payload comparing run_a (left) vs run_b (right)."""
+    unmerged_out = unmerged_out or []
+    b_by_key = {(v["course"], v["mask"]): v for v in run_b["visits"]}
 
-    print(f"[1/4] Replaying JP master: {args.jp_master}")
-    jp = replay_full_trace(args.jp_master, forced_rom="jp", record_trace=True)
-    assert len(jp["visits"]) == 121, f"Expected 121 visits (120 stars + Grand Star) in JP master, got {len(jp['visits'])}"
-    print(f"      JP PASS: {jp['inputs']}f, 120★@{jp['visits'][119]['star_frame']}, Grand@{jp['grand_star_frame']}")
-
-    print(f"[2/4] Replaying US 7310M reference: {args.us_ref}")
-    us = replay_full_trace(args.us_ref, forced_rom="us", record_trace=True)
-    assert len(us["visits"]) == 121, f"Expected 121 visits (120 stars + Grand Star) in US ref, got {len(us['visits'])}"
-    print(f"      US PASS: {us['inputs']}f, 120★@{us['visits'][119]['star_frame']}, Grand@{us['grand_star_frame']}")
-
-    jp_out_name = f"jp120-live-{jp['inputs']}.m64"
-    us_out_name = f"us120-7310m-{us['inputs']}.m64"
-
-    if not args.no_copy:
-        REPLAYS_OBRRT2.mkdir(parents=True, exist_ok=True)
-        REPLAYS_UNMERGED.mkdir(parents=True, exist_ok=True)
-        # Clean older jp120-live-*.m64 if frame count changed
-        for old in REPLAYS_OBRRT2.glob("jp120-live-*.m64"):
-            if old.name != jp_out_name:
-                old.unlink()
-        # Clean stale unmerged replays so already-merged wins don't linger
-        for old in REPLAYS_UNMERGED.glob("*.m64"):
-            old.unlink()
-        shutil.copy2(args.jp_master, REPLAYS_OBRRT2 / jp_out_name)
-        shutil.copy2(args.us_ref, REPLAYS_OBRRT2 / us_out_name)
-
-    # Index US visits by (course, mask)
-    us_by_key = {(v["course"], v["mask"]): v for v in us["visits"]}
-    jp_by_key = {(v["course"], v["mask"]): v for v in jp["visits"]}
-
-    print("[3/4] Computing per-star deltas and frame-exact divergence moments (1..121)...")
     stars_out = []
     tot_gp_delta = 0
     tot_dialog_delta = 0
@@ -985,20 +994,20 @@ def main():
     stars_tied = 0
     stars_slower = 0
 
-    prev_jp_sf = 0
-    prev_us_sf = 0
-    for idx, jv in enumerate(jp["visits"], start=1):
-        key = (jv["course"], jv["mask"])
-        uv = us_by_key[key]
+    prev_a_sf = 0
+    prev_b_sf = 0
+    for idx, av in enumerate(run_a["visits"], start=1):
+        key = (av["course"], av["mask"])
+        bv = b_by_key[key]
 
-        d_cum = jv["star_frame"] - uv["star_frame"]
-        d_gp = (jv["gp"] - uv["gp"]) if (jv["gp"] is not None and uv["gp"] is not None) else None
-        d_sel = (jv["sel"] - uv["sel"]) if (jv["sel"] is not None and uv["sel"] is not None) else None
-        d_hub = (jv["hub"] - uv["hub"]) if (jv["hub"] is not None and uv["hub"] is not None) else None
-        d_exit = (jv["exit"] - uv["exit"]) if (jv["exit"] is not None and uv["exit"] is not None) else None
-        d_visit = (jv["star_frame"] - prev_jp_sf) - (uv["star_frame"] - prev_us_sf)
-        prev_jp_sf = jv["star_frame"]
-        prev_us_sf = uv["star_frame"]
+        d_cum = av["star_frame"] - bv["star_frame"]
+        d_gp = (av["gp"] - bv["gp"]) if (av["gp"] is not None and bv["gp"] is not None) else None
+        d_sel = (av["sel"] - bv["sel"]) if (av["sel"] is not None and bv["sel"] is not None) else None
+        d_hub = (av["hub"] - bv["hub"]) if (av["hub"] is not None and bv["hub"] is not None) else None
+        d_exit = (av["exit"] - bv["exit"]) if (av["exit"] is not None and bv["exit"] is not None) else None
+        d_visit = (av["star_frame"] - prev_a_sf) - (bv["star_frame"] - prev_b_sf)
+        prev_a_sf = av["star_frame"]
+        prev_b_sf = bv["star_frame"]
 
         if d_gp is not None:
             tot_gp_delta += d_gp
@@ -1008,42 +1017,56 @@ def main():
                 stars_tied += 1
             else:
                 stars_slower += 1
-        if jv["sel_pad"]:
-            tot_sel_pad += jv["sel_pad"]
+        if av["sel_pad"]:
+            tot_sel_pad += av["sel_pad"]
         if d_hub is not None:
             tot_hub_delta += d_hub
         if d_exit is not None:
             tot_exit_delta += d_exit
 
-        div = compute_visit_divergence(jv, jp["trace"], uv, us["trace"], "JP", "US", align_mode="spawn")
+        div = compute_visit_divergence(
+            av,
+            run_a["trace"],
+            bv,
+            run_b["trace"],
+            meta_a["short"],
+            meta_b["short"],
+            align_mode="spawn",
+            same_rom=same_rom,
+        )
 
         d_dialog = int(div["time_stop_a"] - div["time_stop_b"])
         d_no_dialog = (d_gp - d_dialog) if d_gp is not None else None
 
-        vspec = VERSION_DELTA_SPECS.get(key)
         if d_gp is None:
             d_version = None
             d_opt = None
             version_note = ""
-        elif vspec is not None:
-            if vspec["mode"] == "all_gp":
-                d_version = d_gp
-            elif vspec["mode"] == "fixed":
-                d_version = int(vspec["value"])
+        elif same_rom:
+            d_version = 0
+            d_opt = d_gp
+            version_note = "Same ROM (US vs US): 0f ROM-version delta"
+        else:
+            vspec = VERSION_DELTA_SPECS.get(key)
+            if vspec is not None:
+                if vspec["mode"] == "all_gp":
+                    d_version = d_gp
+                elif vspec["mode"] == "fixed":
+                    d_version = int(vspec["value"])
+                else:
+                    d_version = d_dialog
+                d_opt = d_gp - d_version
+                version_note = vspec["note"]
             else:
                 d_version = d_dialog
-            d_opt = d_gp - d_version
-            version_note = vspec["note"]
-        else:
-            d_version = d_dialog
-            d_opt = d_gp - d_version
-            if d_version != 0:
-                if jv["load_frame"] is None and d_version in (11, 12):
-                    version_note = f"JP 100-coin star-get dance/dialog ({d_version:+d}f vs US)"
+                d_opt = d_gp - d_version
+                if d_version != 0:
+                    if av["load_frame"] is None and d_version in (11, 12):
+                        version_note = f"JP 100-coin star-get dance/dialog ({d_version:+d}f vs US)"
+                    else:
+                        version_note = f"JP vs US dialog/cutscene length ({d_version:+d}f)"
                 else:
-                    version_note = f"JP vs US dialog/cutscene length ({d_version:+d}f)"
-            else:
-                version_note = ""
+                    version_note = ""
 
         tot_dialog_delta += d_dialog
         if d_no_dialog is not None:
@@ -1055,39 +1078,39 @@ def main():
 
         stars_out.append({
             "index": idx,
-            "star_num": jv["star_num"],
-            "key": f"{jv['course']}:{jv['mask']}",
-            "course": jv["course"],
-            "course_name": COURSE_FULL_NAMES.get(jv["course"], jv["course"]),
-            "mask": jv["mask"],
-            "star_label": STAR_LABELS.get(key, f"{jv['course']} {jv['mask']}"),
-            "level": jv["level"],
-            "area": jv["area"],
-            "is_grand_star": jv["is_grand_star"],
-            "is_main_course": jv["is_main_course"],
+            "star_num": av["star_num"],
+            "key": f"{av['course']}:{av['mask']}",
+            "course": av["course"],
+            "course_name": COURSE_FULL_NAMES.get(av["course"], av["course"]),
+            "mask": av["mask"],
+            "star_label": STAR_LABELS.get(key, f"{av['course']} {av['mask']}"),
+            "level": av["level"],
+            "area": av["area"],
+            "is_grand_star": av["is_grand_star"],
+            "is_main_course": av["is_main_course"],
             "jp": {
-                "star_frame": jv["star_frame"],
-                "load_frame": jv["load_frame"],
-                "spawn_frame": jv["spawn_frame"],
+                "star_frame": av["star_frame"],
+                "load_frame": av["load_frame"],
+                "spawn_frame": av["spawn_frame"],
                 "safe_land": div["safe_land_a"],
-                "exit": jv["exit"],
-                "hub": jv["hub"],
-                "sel": jv["sel"],
-                "sel_pad": jv["sel_pad"],
-                "gp": jv["gp"],
-                "spawn_rng": jv["spawn_rng"],
+                "exit": av["exit"],
+                "hub": av["hub"],
+                "sel": av["sel"],
+                "sel_pad": av["sel_pad"],
+                "gp": av["gp"],
+                "spawn_rng": av["spawn_rng"],
             },
             "us": {
-                "star_frame": uv["star_frame"],
-                "load_frame": uv["load_frame"],
-                "spawn_frame": uv["spawn_frame"],
+                "star_frame": bv["star_frame"],
+                "load_frame": bv["load_frame"],
+                "spawn_frame": bv["spawn_frame"],
                 "safe_land": div["safe_land_b"],
-                "exit": uv["exit"],
-                "hub": uv["hub"],
-                "sel": uv["sel"],
-                "sel_pad": uv["sel_pad"],
-                "gp": uv["gp"],
-                "spawn_rng": uv["spawn_rng"],
+                "exit": bv["exit"],
+                "hub": bv["hub"],
+                "sel": bv["sel"],
+                "sel_pad": bv["sel_pad"],
+                "gp": bv["gp"],
+                "spawn_rng": bv["spawn_rng"],
             },
             "delta": {
                 "cumulative": d_cum,
@@ -1106,12 +1129,119 @@ def main():
             "unmerged_ids": [],
         })
 
-    # Index stars_out by key for attaching unmerged_ids
+    # Attach unmerged candidate references
     star_entry_by_key = {s["key"]: s for s in stars_out}
-
-    print("[4/4] Verifying and analyzing unmerged candidates from Frame 0...")
-    unmerged_out = []
     unmerged_raw_save = 0
+    for rec in unmerged_out:
+        unmerged_raw_save += rec["save_frames"]
+        for sk in rec["stars"]:
+            if sk in star_entry_by_key and rec["id"] not in star_entry_by_key[sk]["unmerged_ids"]:
+                star_entry_by_key[sk]["unmerged_ids"].append(rec["id"])
+
+    left_obj = {
+        "id": meta_a["id"],
+        "short": meta_a["short"],
+        "title": meta_a["title"],
+        "file": meta_a["file"],
+        "version": meta_a["version"],
+        "frames": run_a["inputs"],
+        "star_120_frame": run_a["visits"][119]["star_frame"],
+        "grand_star_frame": run_a["grand_star_frame"],
+        "stars": 120,
+    }
+    right_obj = {
+        "id": meta_b["id"],
+        "short": meta_b["short"],
+        "title": meta_b["title"],
+        "file": meta_b["file"],
+        "version": meta_b["version"],
+        "frames": run_b["inputs"],
+        "star_120_frame": run_b["visits"][119]["star_frame"],
+        "grand_star_frame": run_b["grand_star_frame"],
+        "stars": 120,
+    }
+
+    return {
+        "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "pair_id": pair_id,
+        "same_rom": same_rom,
+        "left_run": left_obj,
+        "right_run": right_obj,
+        # Backward-compatible aliases
+        "jp_master": left_obj,
+        "us_ref": right_obj,
+        "summary": {
+            "total_delta": run_a["inputs"] - run_b["inputs"],
+            "grand_star_delta": run_a["grand_star_frame"] - run_b["grand_star_frame"],
+            "star_120_delta": run_a["visits"][119]["star_frame"] - run_b["visits"][119]["star_frame"],
+            "gp_delta": tot_gp_delta,
+            "dialog_delta": tot_dialog_delta,
+            "no_dialog_delta": tot_no_dialog_delta,
+            "version_delta": tot_version_delta,
+            "optimised_delta": tot_opt_delta,
+            "sel_pad_total": tot_sel_pad,
+            "hub_delta": tot_hub_delta,
+            "exit_delta": tot_exit_delta,
+            "stars_faster": stars_faster,
+            "stars_tied": stars_tied,
+            "stars_slower": stars_slower,
+            "unmerged_count": len(unmerged_out),
+            "unmerged_raw_save": unmerged_raw_save,
+            "unmerged_same_prefix_save": sum(u["save_frames"] for u in unmerged_out if u["same_prefix"]),
+            "projected_after_unmerged": run_a["inputs"] + unmerged_raw_save,
+        },
+        "stars": stars_out,
+        "unmerged": unmerged_out,
+    }
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Generate multi-pair star delta JSONs and copy verified replays for sm64-viewer.")
+    ap.add_argument("--jp-master", type=Path, default=DEFAULT_JP_MASTER)
+    ap.add_argument("--us-ref", type=Path, default=DEFAULT_US_REF)
+    ap.add_argument("--us-wr", type=Path, default=DEFAULT_US_WR)
+    ap.add_argument("--no-copy", action="store_true", help="Skip copying .m64 files into public/replays/")
+    ap.add_argument("--no-index", action="store_true", help="Skip updating public/replays/index.json")
+    args = ap.parse_args()
+
+    print(f"[1/5] Replaying JP master: {args.jp_master}")
+    jp = replay_full_trace(args.jp_master, forced_rom="jp", record_trace=True)
+    assert len(jp["visits"]) == 121, f"Expected 121 visits (120 stars + Grand Star) in JP master, got {len(jp['visits'])}"
+    print(f"      JP PASS: {jp['inputs']}f, 120★@{jp['visits'][119]['star_frame']}, Grand@{jp['grand_star_frame']}")
+
+    print(f"[2/5] Replaying US 7310M reference: {args.us_ref}")
+    us = replay_full_trace(args.us_ref, forced_rom="us", record_trace=True)
+    assert len(us["visits"]) == 121, f"Expected 121 visits (120 stars + Grand Star) in US ref, got {len(us['visits'])}"
+    print(f"      US 7310M PASS: {us['inputs']}f, 120★@{us['visits'][119]['star_frame']}, Grand@{us['grand_star_frame']}")
+
+    print(f"[3/5] Replaying US 120★ WR: {args.us_wr}")
+    us_wr = replay_full_trace(args.us_wr, forced_rom="us", record_trace=True)
+    assert len(us_wr["visits"]) == 121, f"Expected 121 visits (120 stars + Grand Star) in US WR, got {len(us_wr['visits'])}"
+    print(f"      US WR PASS: {us_wr['inputs']}f, 120★@{us_wr['visits'][119]['star_frame']}, Grand@{us_wr['grand_star_frame']}")
+
+    jp_out_name = f"jp120-live-{jp['inputs']}.m64"
+    us_out_name = f"us120-7310m-{us['inputs']}.m64"
+    us_wr_out_name = args.us_wr.name
+
+    if not args.no_copy:
+        REPLAYS_OBRRT2.mkdir(parents=True, exist_ok=True)
+        REPLAYS_UNMERGED.mkdir(parents=True, exist_ok=True)
+        # Keep older jp120-live-*.m64 snapshots intact so existing links never break.
+        shutil.copy2(args.jp_master, REPLAYS_OBRRT2 / jp_out_name)
+        shutil.copy2(args.us_ref, REPLAYS_OBRRT2 / us_out_name)
+        if args.us_wr.resolve() != (REPLAYS_OBRRT2 / us_wr_out_name).resolve():
+            shutil.copy2(args.us_wr, REPLAYS_OBRRT2 / us_wr_out_name)
+
+    us_by_key = {(v["course"], v["mask"]): v for v in us["visits"]}
+    jp_by_key = {(v["course"], v["mask"]): v for v in jp["visits"]}
+    us_wr_by_key = {(v["course"], v["mask"]): v for v in us_wr["visits"]}
+
+    # Build primary star index lookup from JP order (same 121 stars)
+    jp_idx_by_key = {f"{v['course']}:{v['mask']}": i for i, v in enumerate(jp["visits"], start=1)}
+
+    print("[4/5] Verifying and analyzing unmerged JP candidates from Frame 0...")
+    unmerged_out_7310m = []
+    unmerged_out_us_wr = []
     for spec in UNMERGED_SPECS:
         src = spec["src"]
         if not src.exists():
@@ -1157,9 +1287,7 @@ def main():
             print(f"      SKIP {spec['id']}: not faster than current master (save={save:+d}f on {metric})")
             continue
 
-        # Also check primary visit alignment (for selector-pad or hub wins, align at load/spawn)
         align_m = "load" if (d_sel and d_sel < 0 and cv.get("load_frame") and mv.get("load_frame")) else "spawn"
-        # For dual-star visits (100c + S2/S3/S4/S5), use the first star's spawn so we show the entire visit!
         first_key = spec["stars"][0]
         cv_start = cand_by_key.get(first_key, cv)
         mv_start = jp_by_key.get(first_key, mv)
@@ -1175,39 +1303,36 @@ def main():
             mv_span["sel"] = mv_start.get("sel")
 
         div_vs_master = compute_visit_divergence(
-            cv_span, cand["trace"], mv_span, jp["trace"], "Unmerged", "Merged JP", align_mode=align_m
+            cv_span, cand["trace"], mv_span, jp["trace"], "Unmerged", "Merged JP", align_mode=align_m, same_rom=True
         )
 
-        # Also compute divergence vs US 7310M!
-        uv = us_by_key[pkey]
-        uv_start = us_by_key.get(first_key, uv)
-        uv_span = dict(uv)
-        if uv_start is not uv and uv_start.get("spawn_frame") is not None:
-            uv_span["spawn_frame"] = uv_start["spawn_frame"]
-            uv_span["load_frame"] = uv_start.get("load_frame")
-            uv_span["sel"] = uv_start.get("sel")
-        div_vs_us = compute_visit_divergence(
-            cv_span, cand["trace"], uv_span, us["trace"], "Unmerged", "US 7310M", align_mode=align_m
-        )
+        def make_div_vs_us(u_by_key, u_trace, u_label):
+            uv = u_by_key[pkey]
+            uv_start = u_by_key.get(first_key, uv)
+            uv_span = dict(uv)
+            if uv_start is not uv and uv_start.get("spawn_frame") is not None:
+                uv_span["spawn_frame"] = uv_start["spawn_frame"]
+                uv_span["load_frame"] = uv_start.get("load_frame")
+                uv_span["sel"] = uv_start.get("sel")
+            return compute_visit_divergence(
+                cv_span, cand["trace"], uv_span, u_trace, "Unmerged", u_label, align_mode=align_m
+            )
+
+        div_vs_7310m = make_div_vs_us(us_by_key, us["trace"], "US 7310M")
+        div_vs_us_wr = make_div_vs_us(us_wr_by_key, us_wr["trace"], "US WR")
 
         if not args.no_copy:
             shutil.copy2(src, REPLAYS_UNMERGED / spec["out_name"])
 
         star_keys_str = [f"{c}:{m}" for c, m in spec["stars"]]
         primary_key_str = f"{pkey[0]}:{pkey[1]}"
-        primary_entry = star_entry_by_key[primary_key_str]
 
-        for sk in star_keys_str:
-            if sk in star_entry_by_key and spec["id"] not in star_entry_by_key[sk]["unmerged_ids"]:
-                star_entry_by_key[sk]["unmerged_ids"].append(spec["id"])
-
-        unmerged_raw_save += save
-        rec = {
+        base_rec = {
             "id": spec["id"],
             "label": spec["label"],
             "stars": star_keys_str,
             "primary_key": primary_key_str,
-            "primary_index": primary_entry["index"],
+            "primary_index": jp_idx_by_key[primary_key_str],
             "file": f"obrrt2/unmerged/{spec['out_name']}",
             "source_name": src.name,
             "version": "jp",
@@ -1228,64 +1353,53 @@ def main():
             "delta_hub": d_hub,
             "end_rng": cand["end_rng"],
             "divergence_vs_master": div_vs_master,
-            "divergence_vs_us": div_vs_us,
         }
-        unmerged_out.append(rec)
+        unmerged_out_7310m.append({**base_rec, "divergence_vs_us": div_vs_7310m})
+        unmerged_out_us_wr.append({**base_rec, "divergence_vs_us": div_vs_us_wr})
         print(f"      OK {spec['id']:<14} save={save:+d}f ({metric}) | {cand['inputs']}f ({len(cand['visits'])}★) -> {spec['out_name']}")
 
-    payload = {
-        "generated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "jp_master": {
-            "title": f"JP 120★ Live Master ({jp['inputs']:,}f)",
-            "file": f"obrrt2/{jp_out_name}",
-            "version": "jp",
-            "frames": jp["inputs"],
-            "star_120_frame": jp["visits"][119]["star_frame"],
-            "grand_star_frame": jp["grand_star_frame"],
-            "stars": 120,
-        },
-        "us_ref": {
-            "title": f"US 120★ WR 7310M ({us['inputs']:,}f)",
-            "file": f"obrrt2/{us_out_name}",
-            "version": "us",
-            "frames": us["inputs"],
-            "star_120_frame": us["visits"][119]["star_frame"],
-            "grand_star_frame": us["grand_star_frame"],
-            "stars": 120,
-        },
-        "summary": {
-            "total_delta": jp["inputs"] - us["inputs"],
-            "grand_star_delta": jp["grand_star_frame"] - us["grand_star_frame"],
-            "star_120_delta": jp["visits"][119]["star_frame"] - us["visits"][119]["star_frame"],
-            "gp_delta": tot_gp_delta,
-            "dialog_delta": tot_dialog_delta,
-            "no_dialog_delta": tot_no_dialog_delta,
-            "version_delta": tot_version_delta,
-            "optimised_delta": tot_opt_delta,
-            "sel_pad_total": tot_sel_pad,
-            "hub_delta": tot_hub_delta,
-            "exit_delta": tot_exit_delta,
-            "stars_faster": stars_faster,
-            "stars_tied": stars_tied,
-            "stars_slower": stars_slower,
-            "unmerged_count": len(unmerged_out),
-            "unmerged_raw_save": unmerged_raw_save,
-            "unmerged_same_prefix_save": sum(u["save_frames"] for u in unmerged_out if u["same_prefix"]),
-            "projected_after_unmerged": jp["inputs"] + unmerged_raw_save,
-        },
-        "stars": stars_out,
-        "unmerged": unmerged_out,
+    meta_jp = {
+        "id": "jp_master",
+        "short": "JP Master",
+        "title": f"JP 120★ Live Master ({jp['inputs']:,}f)",
+        "file": f"obrrt2/{jp_out_name}",
+        "version": "jp",
+    }
+    meta_7310m = {
+        "id": "us_7310m",
+        "short": "Old US 7310M",
+        "title": f"Old US 120★ WR 7310M ({us['inputs']:,}f)",
+        "file": f"obrrt2/{us_out_name}",
+        "version": "us",
+    }
+    meta_us_wr = {
+        "id": "us_wr",
+        "short": "New US WR",
+        "title": f"New US 120★ WR ({us_wr['inputs']:,}f)",
+        "file": f"obrrt2/{us_wr_out_name}",
+        "version": "us",
     }
 
-    DELTA_JSON_OUT.parent.mkdir(parents=True, exist_ok=True)
-    DELTA_JSON_OUT.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
-    size_kb = DELTA_JSON_OUT.stat().st_size / 1024.0
-    print(f"\nWrote {DELTA_JSON_OUT} ({size_kb:.1f} KB)")
-    print(
-        f"Summary: JP {jp['inputs']:,}f vs US {us['inputs']:,}f ({jp['inputs'] - us['inputs']:+d}f) | "
-        f"faster={stars_faster} tied={stars_tied} slower={stars_slower} | "
-        f"unmerged={len(unmerged_out)} ({unmerged_raw_save:+d}f pool)"
-    )
+    print("[5/5] Building & writing all 3 pairwise star delta JSONs...")
+    DELTA_DIR.mkdir(parents=True, exist_ok=True)
+
+    pairs_to_write = [
+        ("jp_master-us_7310m", jp, meta_jp, us, meta_7310m, False, unmerged_out_7310m, DELTA_JSON_OUT),
+        ("us_wr-us_7310m", us_wr, meta_us_wr, us, meta_7310m, True, [], DELTA_US_WR_VS_7310M_OUT),
+        ("jp_master-us_wr", jp, meta_jp, us_wr, meta_us_wr, False, unmerged_out_us_wr, DELTA_JP_VS_US_WR_OUT),
+    ]
+
+    for pid, ra, ma, rb, mb, srom, unm, out_path in pairs_to_write:
+        payload = build_pair_payload(pid, ra, ma, rb, mb, same_rom=srom, unmerged_out=unm)
+        out_path.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+        size_kb = out_path.stat().st_size / 1024.0
+        s = payload["summary"]
+        print(
+            f"      Wrote {out_path.name:<34} ({size_kb:5.1f} KB) | "
+            f"{ma['short']} {ra['inputs']:,}f vs {mb['short']} {rb['inputs']:,}f "
+            f"({s['total_delta']:+d}f total, 120★ {s['star_120_delta']:+d}f, Grand {s['grand_star_delta']:+d}f, "
+            f"ver {s['version_delta']:+d}f, opt {s['optimised_delta']:+d}f)"
+        )
 
     if not args.no_index:
         update_replays_index(
