@@ -60,6 +60,16 @@
     "url": "?m64=replays/obrrt2/us-120star-wr-2026-12-09-128804.m64&start=127450&land=125950&version=us&title=US%20120%E2%98%85%20WR%20Grand%20Star%20(128%2C804f)"
    },
    {
+    "label": "Download .m64 (Mupen64-rr / TASVideos)",
+    "url": "replays/obrrt2/us-120star-wr-2026-12-09-128804.m64",
+    "download": "us-120star-wr-2026-12-09-128804.m64"
+   },
+   {
+    "label": "Download .m64 (Mupen64Plus +1f)",
+    "url": "replays/obrrt2/us-120star-wr-2026-12-09-128804-mupen64plus.m64",
+    "download": "us-120star-wr-2026-12-09-128804-mupen64plus.m64"
+   },
+   {
     "label": "Venturi 3D Routes & Gates (?venturi=1&panel=gates)",
     "url": "?venturi=1&panel=gates"
    }

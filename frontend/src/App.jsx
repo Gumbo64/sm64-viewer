@@ -96,6 +96,24 @@ function Main() {
   // is switched to it before the viewer mounts (see lib/roms.js).
   const { stored } = useRoms();
   const [version, setVersion] = useState(null);
+  // Create a clean download URL for the active replay's .m64 (works for both URL replays & dropped files)
+  const [blobM64Url, setBlobM64Url] = useState(null);
+  useEffect(() => {
+    if (!replay?.buffer || replay.source) {
+      setBlobM64Url(null);
+      return;
+    }
+    const u = URL.createObjectURL(new Blob([replay.buffer], { type: 'application/octet-stream' }));
+    setBlobM64Url(u);
+    return () => URL.revokeObjectURL(u);
+  }, [replay]);
+  const m64DownloadHref = replay?.source || blobM64Url || null;
+  const m64DownloadName = (() => {
+    const raw = (replay?.source ? decodeURIComponent(replay.source.split('/').pop() || '') : replay?.name || 'replay.m64').trim();
+    return /\.m64$/i.test(raw) ? raw : `${raw.replace(/[^a-zA-Z0-9._-]+/g, '_') || 'replay'}.m64`;
+  })();
+  const isUsWrReplay = Boolean(replay?.source && replay.source.includes('us-120star-wr-2026-12-09-128804.m64'));
+  const mupenPlusHref = isUsWrReplay ? replay.source.replace(/\.m64$/, '-mupen64plus.m64') : null;
   // The version the link or the file names (null: none), when it may differ
   // from `version` because its ROM isn't stored: the player says so.
   const [wanted, setWanted] = useState(null);
@@ -446,6 +464,28 @@ function Main() {
         topbarExtra={(view) => (
           <>
             <VersionSwitch running={(view && player.current?.get_version()) || version} stored={stored} onPick={swap} />
+            {m64DownloadHref && (
+              <a
+                className="download-m64-btn"
+                href={m64DownloadHref}
+                download={m64DownloadName}
+                data-testid="download-m64-btn"
+                title={`Download ${m64DownloadName}`}
+              >
+                ⬇ .m64
+              </a>
+            )}
+            {mupenPlusHref && (
+              <a
+                className="download-m64-btn secondary"
+                href={mupenPlusHref}
+                download="us-120star-wr-2026-12-09-128804-mupen64plus.m64"
+                data-testid="download-m64-mupen-btn"
+                title="Download Mupen64Plus (+1f boot-poll) .m64"
+              >
+                ⬇ Mupen64Plus
+              </a>
+            )}
             {wanted && wanted !== version && (
               <span className="version-notice small" role="status">
                 Made for {VERSION_LABEL[wanted]}, playing on {VERSION_LABEL[version]}.{' '}

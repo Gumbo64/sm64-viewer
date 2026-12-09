@@ -140,15 +140,18 @@ function TimelineEntry({ ex, onUrl }) {
         <div className="tl-links">
           {links.map((l) => {
             const internal = l.url.startsWith('?');
+            const isDl = Boolean(l.download);
+            const href = internal || isDl ? `${BASE}${l.url}` : l.url;
             return (
               <a
                 key={l.url}
                 className="video-link small"
-                href={internal ? `${BASE}${l.url}` : l.url}
-                target={internal ? undefined : '_blank'}
-                rel={internal ? undefined : 'noreferrer'}
+                href={href}
+                download={isDl ? (typeof l.download === 'string' ? l.download : '') : undefined}
+                target={internal || isDl ? undefined : '_blank'}
+                rel={internal || isDl ? undefined : 'noreferrer'}
               >
-                {l.label} {internal ? '▸' : '↗'}
+                {l.label} {isDl ? '⬇' : internal ? '▸' : '↗'}
               </a>
             );
           })}
