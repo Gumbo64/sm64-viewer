@@ -128,6 +128,10 @@ button.link:hover {
   justify-content: center;
   padding: 2rem 1rem;
   gap: 1rem;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: hidden;
 }
 .card {
   background: var(--panel);
@@ -138,6 +142,9 @@ button.link:hover {
 }
 .card.wide {
   width: min(58rem, 100%);
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 .dropzone {
   border: 2px dashed var(--border);
@@ -205,7 +212,12 @@ button.link:hover {
 }
 .tl {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.25rem;
+  min-width: 0;
+}
+.tl-day {
+  min-width: 0;
 }
 .tl-date {
   margin: 0.75rem 0 0.4rem;
@@ -214,8 +226,10 @@ button.link:hover {
 .tl-items {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.6rem;
   padding-left: 1.5rem;
+  min-width: 0;
 }
 .tl-items::before {
   content: '';
@@ -229,7 +243,9 @@ button.link:hover {
 .tl-item {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.25rem;
+  min-width: 0;
 }
 .tl-dot {
   position: absolute;
