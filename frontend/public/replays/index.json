@@ -1,5 +1,71 @@
 [
  {
+  "date": "2026-12-09T09:27:00Z",
+  "title": "US 120-star World Record (-21f vs 7310M): 128,787 frames (71:32.9), Grand Star [2026-12-09 09:27 UTC]",
+  "description": "Published 2026-12-09 09:27 UTC. US-ROM 120-star World Record: 128,787 inputs (-21f vs TASVideos 7310M's 128,808, -17f vs prior 128,804), Frame-0 verified in sm64-binds WASM AND bit-exact on real N64 libmupen64plus (L34A1 JUMBO_STAR_CUTSCENE 0x1909 at f128,786, pos=[0, 307, 0], 120/120 stars, 15/15 main courses 0x7f, rng=0xe553, SaveFlags=0x1f00018f, zero RAM edits). How it saves -21f: directly integrates the 2026 Wing Mario over the Rainbow (-21f, 1,089f in-level vs 7310M's 1,110f; inputs extracted from wmotr_1091.mp4 HUD) at V98 WMotR (f124,582\u2013f125,787, Star #119 at f125,671, L6A2 at f125,787), then freewheels verbatim through RNG/GT-invariant V99 BitS + Bowser 3 (120th star at f127,498, Grand Star at f128,786). Attribution & disclosure: credits TASVideos 7310M authors and the July 2026 WMotR IL authors (sm64expert, DyllonStej, Alexpalix1, Crackhex, MKDasher); this US run reuses 7310M inputs outside V98 WMotR (f124,582..f125,787). Plays on the US ROM.",
+  "file": "obrrt2/us-120star-wr-2026-12-09-128787.m64",
+  "start": 0,
+  "important": true,
+  "regions": [
+   {
+    "from": 1,
+    "to": 124581,
+    "label": "7310M Reference Prefix (Stars #1\u2013#118)",
+    "note": "Reuses TASVideos 7310M US reference inputs identically through Castle Upstairs (L6A2) before V98 WMotR (credit: TASVideos 7310M authors).",
+    "color": "#8b93a7"
+   },
+   {
+    "from": 124582,
+    "to": 125787,
+    "label": "V98 WMotR \u2014 -21f Wing Mario over the Rainbow (f124,582\u2013f125,787)",
+    "note": "Replaces 7310M's WMotR (1,110f in-level) with the 1,089f (-21f) route (Star #119 at f125,671, L6A2 arrival at f125,787 vs 7310M f125,808). Credits: sm64expert, DyllonStej, Alexpalix1, Crackhex, MKDasher.",
+    "color": "#22c55e"
+   },
+   {
+    "from": 125788,
+    "to": 127678,
+    "label": "V99 BitS \u2014 120th Star at f127,498 (-21f)",
+    "note": "Enters BitS at f126,211 and collects Star #120 (BitS Red Coins) at f127,498 (-21f vs 7310M).",
+    "color": "#f59e0b"
+   },
+   {
+    "from": 127679,
+    "to": 128787,
+    "label": "Bowser 3 \u2014 Grand Star WR at f128,786 (-21f)",
+    "note": "JUMBO_STAR_CUTSCENE (0x1909) at f128,786 (-21f), 128,787 total inputs. Verified bit-exact in sm64-binds WASM & real N64 libmupen64plus (120/120 stars, 15/15 0x7f, pos=[0,307,0], rng=0xe553, SaveFlags=0x1f00018f).",
+    "color": "#f43f5e"
+   }
+  ],
+  "links": [
+   {
+    "label": "Jump to -21f Save: V98 WMotR (f124,582)",
+    "url": "?m64=replays/obrrt2/us-120star-wr-2026-12-09-128787.m64&start=124582&land=124582&version=us&title=US%20120%E2%98%85%20WR%20-21f%20Save%20(V98%20WMotR)"
+   },
+   {
+    "label": "Jump to 120th Star & Grand Star (f127,450)",
+    "url": "?m64=replays/obrrt2/us-120star-wr-2026-12-09-128787.m64&start=127450&land=125950&version=us&title=US%20120%E2%98%85%20WR%20Grand%20Star%20(128%2C787f)"
+   },
+   {
+    "label": "Compare Side-by-Side vs Old US 7310M (-21f at WMotR)",
+    "url": "?delta=1&left=us_wr&right=us_7310m&star=WMotR:0x01"
+   },
+   {
+    "label": "Download .m64 (Mupen64-rr / TASVideos)",
+    "url": "replays/obrrt2/us-120star-wr-2026-12-09-128787.m64",
+    "download": "us-120star-wr-2026-12-09-128787.m64"
+   },
+   {
+    "label": "Download .m64 (Mupen64Plus +1f)",
+    "url": "replays/obrrt2/us-120star-wr-2026-12-09-128787-mupen64plus.m64",
+    "download": "us-120star-wr-2026-12-09-128787-mupen64plus.m64"
+   },
+   {
+    "label": "Venturi 3D Routes & Gates (?venturi=1&panel=gates)",
+    "url": "?venturi=1&panel=gates"
+   }
+  ]
+ },
+ {
   "date": "2026-12-09T03:31:00Z",
   "title": "US 120-star World Record (-4f vs 7310M): 128,804 frames (71:33.5), Grand Star [2026-12-09 03:31 UTC]",
   "description": "Published 2026-12-09 03:31 UTC. US-ROM 120-star World Record: 128,804 inputs (-4f vs TASVideos 7310M's 128,808), Frame-0 verified in sm64-binds WASM AND bit-exact on real N64 libmupen64plus (L34A1 JUMBO_STAR_CUTSCENE 0x1909 at f128,803, pos=[0, 307, 0], 120/120 stars, 15/15 main courses 0x7f, rng=0x26bb, SaveFlags=0x1f00018f, zero RAM edits). How it saves -4f: in V89 RR:S1 (f117,231), Venturi skips 7310M's 4-frame pause-menu camera toggle (cameraSelectionFlags 0x0 -> 0x4), then re-closes every downstream visit affected by cf=0x0 (V93 TTC:100c+S6 through V99 BitS + Bowser 3) with exact 0.000u lockstep past every R-button camera press in BitS (120th star at f127,515, Grand Star at f128,803). Attribution & disclosure: credits TASVideos 7310M authors; this US backport reuses 7310M reference inputs outside the Venturi-optimized V89..V99 segments (f117,231..f128,804). Plays on the US ROM.",
@@ -10,42 +76,42 @@
    {
     "from": 1,
     "to": 117147,
-    "label": "7310M Reference Prefix (Stars #1–#108)",
+    "label": "7310M Reference Prefix (Stars #1\u2013#108)",
     "note": "Reuses TASVideos 7310M US reference inputs identically through f117,230 (credit: TASVideos 7310M authors).",
     "color": "#8b93a7"
    },
    {
     "from": 117148,
     "to": 117732,
-    "label": "V89 RR:S1 — -4f Pause-Menu Camera-Toggle Skip (f117,231)",
+    "label": "V89 RR:S1 \u2014 -4f Pause-Menu Camera-Toggle Skip (f117,231)",
     "note": "First divergence at f117,231: skips 7310M's 4-frame pause-menu camera toggle (cameraSelectionFlags 0x0 -> 0x4), saving -4f while keeping cf=0x0. Star #109 (RR:S1) collected at f117,617 (-4f).",
     "color": "#22c55e"
    },
    {
     "from": 117733,
     "to": 120301,
-    "label": "V90–V92 RR S3/S5 & TTC S3 (-4f, cf=0x0)",
+    "label": "V90\u2013V92 RR S3/S5 & TTC S3 (-4f, cf=0x0)",
     "note": "RR S3 (#110 f118,607), RR S5 (#111 f119,284), and TTC S3 (#112 f119,919) preserve the -4f lead under cf=0x0.",
     "color": "#38bdf8"
    },
    {
     "from": 120302,
     "to": 125804,
-    "label": "V93–V98 TTC & WMotR — cf=0x0 Lockstep Recovery",
-    "note": "Downstream cf=0x0 lockstep closure across V93 TTC:100c+S6 (#113–#114 f121,543/121,660), TTC S4/S1/S2/S5 (#115–#118), and V98 WMotR (#119 f125,688).",
+    "label": "V93\u2013V98 TTC & WMotR \u2014 cf=0x0 Lockstep Recovery",
+    "note": "Downstream cf=0x0 lockstep closure across V93 TTC:100c+S6 (#113\u2013#114 f121,543/121,660), TTC S4/S1/S2/S5 (#115\u2013#118), and V98 WMotR (#119 f125,688).",
     "color": "#06b6d4"
    },
    {
     "from": 126228,
     "to": 127695,
-    "label": "V99 BitS — 120th Star at f127,515 (-4f)",
+    "label": "V99 BitS \u2014 120th Star at f127,515 (-4f)",
     "note": "Exact cf=0x0 lockstep (0.000u error past every R-button camera press in BitS), collecting Star #120 (BitS Red Coins) at f127,515 (-4f vs 7310M).",
     "color": "#f59e0b"
    },
    {
     "from": 127696,
     "to": 128804,
-    "label": "Bowser 3 — Grand Star WR at f128,803 (-4f)",
+    "label": "Bowser 3 \u2014 Grand Star WR at f128,803 (-4f)",
     "note": "JUMBO_STAR_CUTSCENE (0x1909) at f128,803 (-4f), 128,804 total inputs. Verified bit-exact in sm64-binds WASM & real N64 libmupen64plus (120/120 stars, 15/15 0x7f, pos=[0,307,0], rng=0x26bb, SaveFlags=0x1f00018f).",
     "color": "#f43f5e"
    }
@@ -81,9 +147,9 @@
  },
  {
   "date": "2026-12-09",
-  "title": "JP 120-star run, live master: 129,266 frames (71:48.9), Grand Star",
-  "description": "Live Japanese-ROM 120-star master, from power-on to the Grand Star, 129,266 frames (71:48.9). That is +458 frames (15.3s) vs Old US 7310M (128,808 frames) and +462 frames (15.4s) vs the New US 120-star WR (128,804 frames). Built with Venturi (atlas_search) and Frame-0 splicing, zero RAM edits: 120 stars at frame 127,963, Grand Star at 129,266. Plays on the JP ROM.",
-  "file": "obrrt2/jp120-live-129266.m64",
+  "title": "JP 120-star run, live master: 129,249 frames (71:48.3), Grand Star",
+  "description": "Live Japanese-ROM 120-star master, from power-on to the Grand Star, 129,249 frames (71:48.3). That is +441 frames (14.7s) vs the US TASVideos 7310M WR (128,808 frames). Built with oss2 (atlas_search) and Frame-0 splicing, zero RAM edits: 120 stars at frame 127,946, Grand Star at 129,249. Plays on the JP ROM.",
+  "file": "obrrt2/jp120-live-129249.m64",
   "start": 0,
   "important": true,
   "links": [
