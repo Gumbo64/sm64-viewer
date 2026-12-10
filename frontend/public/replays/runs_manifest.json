@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-10T02:20:17Z",
+ "generated_at": "2026-12-10T02:26:23Z",
  "reference_id": "us_7310m",
  "reference": {
   "name": "TASVideos 7310M",
@@ -76,56 +76,27 @@
   {
    "id": "us_frames",
    "short": "US Frames WR",
-   "label": "US 120★ Frames WR (128,787f · 267,189 VIs)",
+   "label": "US 120★ Frames WR (128,783f · 267,222 VIs)",
    "rom": "us",
    "track": "frames",
    "roles": [
     "frames"
    ],
-   "timestamp": "2026-12-10T00:45:00Z",
-   "file": "obrrt2/us-120star-wr-2026-12-10-128787-vi267189.m64",
-   "file_mupen64plus": "obrrt2/us-120star-wr-2026-12-10-128787-vi267189-mupen64plus.m64",
-   "sha256": "7b47e442bd1c4ef00d901fde6f91df70fffed33384943a071bcc074d391596aa",
-   "sha256_mupen64plus": "ad7d008428d857ec09309af91ca500bf1d6ec0814581e1b603fa3b01b5efe2b5",
-   "inputs": 128787,
-   "frames": 128787,
-   "star_120_frame": 127498,
-   "grand_star_frame": 128786,
-   "vis": 267189,
-   "lag_vis": 9615,
-   "cf_safe": true,
+   "timestamp": "2026-12-10T01:52:57Z",
+   "file": "obrrt2/us-120star-wr-2026-12-10-128783-vi267222.m64",
+   "file_mupen64plus": "obrrt2/us-120star-wr-2026-12-10-128783-vi267222-mupen64plus.m64",
+   "sha256": "216d533b1cd29e6270792d430f6b948a46f49911e28553691d307a2ce73a6c87",
+   "sha256_mupen64plus": "9ae8ba4c1e8155b9cf4f7791001e993306845202863bdd04291df31a115efe7b",
+   "inputs": 128783,
+   "frames": 128783,
+   "star_120_frame": 127494,
+   "grand_star_frame": 128782,
+   "vis": 267222,
+   "lag_vis": 9656,
+   "cf_safe": false,
    "vi_json": "delta/vi_us_frames.json",
-   "source": "runs/ds_swarm/shared_notes/us_v88_vi_267189.m64",
-   "regions": [
-    {
-     "from": 1,
-     "to": 38750,
-     "label": "7310M Reference Prefix (V000–V028)",
-     "note": "Identical to TASVideos 7310M through BBH.",
-     "color": "#8b93a7"
-    },
-    {
-     "from": 38751,
-     "to": 54500,
-     "label": "DDD & HMC Camera-Only VI Lag Cuts (-24 VIs deterministic)",
-     "note": "Bit-exact cf=0x4 camera edits with stick inversion: V029 DDD +C_UP @f41,554 (-3 VIs) & @f41,691 (-8 VIs), V031 DDD +R @f45,243 (-7 VIs), V033 DDD +C_DOWN @f48,329 (-5 VIs), V036 HMC +R @f54,353 (-1 VI).",
-     "color": "#38bdf8"
-    },
-    {
-     "from": 124582,
-     "to": 125787,
-     "label": "V98 WMotR — -21f Wing Mario over the Rainbow",
-     "note": "1,089f vs 7310M's 1,110f (-21f exact, -42 VIs). Credits: sm64expert, DyllonStej, Alexpalix1, Crackhex, MKDasher.",
-     "color": "#22c55e"
-    },
-    {
-     "from": 125788,
-     "to": 128787,
-     "label": "V99 BitS & Bowser 3 — 120★ (f127,498) & Grand Star (f128,786)",
-     "note": "267,189 deterministic VIs (-66 VIs vs 7310M 267,255). Verified bit-exact in WASM & real N64 libmupen64plus.",
-     "color": "#f43f5e"
-    }
-   ]
+   "source": "runs/ds_swarm/shared_notes/us_v89_frames_128783_cf0.m64",
+   "regions": []
   },
   {
    "id": "us_7310m",
@@ -171,8 +142,8 @@
    "delta_json": "delta/pair_jp_vi_vs_us_frames.json",
    "default_star": "THI:0x40",
    "default_vi_visit": "V071",
-   "frames_delta": 463,
-   "vis_delta": 1747
+   "frames_delta": 467,
+   "vis_delta": 1714
   },
   {
    "id": "jp_vi-us_7310m",
@@ -189,10 +160,10 @@
    "left": "us_vi",
    "right": "us_frames",
    "delta_json": "delta/pair_us_vi_vs_us_frames.json",
-   "default_star": "VCUTM:0x01",
-   "default_vi_visit": "V031",
-   "frames_delta": 0,
-   "vis_delta": -8
+   "default_star": "RR:0x01",
+   "default_vi_visit": "V093",
+   "frames_delta": 4,
+   "vis_delta": -41
   },
   {
    "id": "us_vi-us_7310m",
@@ -211,8 +182,8 @@
    "delta_json": "delta/pair_us_frames_vs_us_7310m.json",
    "default_star": "WMOTR:0x01",
    "default_vi_visit": "V098",
-   "frames_delta": -21,
-   "vis_delta": -66
+   "frames_delta": -25,
+   "vis_delta": -33
   }
  ]
 }
