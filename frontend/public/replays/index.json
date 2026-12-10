@@ -1,5 +1,85 @@
 [
  {
+  "date": "2026-12-10T00:45:00Z",
+  "title": "US 120-star WR (-21f, -66 VIs / >1.1s real-time vs 7310M): 128,787f / 267,189 VIs [2026-12-10 00:45 UTC]",
+  "description": "Published 2026-12-10 00:45 UTC. Console/VI-Safe (cf=0x4 preserved) US 120-star World Record: 128,787 inputs (-21f vs TASVideos 7310M's 128,808) and 267,189 deterministic real-N64 VIs (lag_vis=9,615 \u2014 -24 VIs below our prior 128,787f 267,213 VIs and -66 VIs / >1.1 full seconds faster than 7310M's 267,255 VIs on deterministic libmupen64plus RandomizeInterrupt=False, blank EEPROM). Stacks 5 bit-exact camera-only CPU-lag cuts on top of V98 WMotR (-21f) with zero path/RNG/GT drift: V029 DDD +C_UP @f41,554 (-3 VIs) & +C_UP @f41,691 (-8 VIs), V031 DDD +R @f45,243 (-7 VIs), V033 DDD +C_DOWN @f48,329 (-5 VIs), and V036 HMC +R @f54,353 (-1 VI). Frame-0 verified in sm64-binds WASM & real N64 libmupen64plus (120/120 stars, 15/15 0x7f, Grand Star first_hit @f128,786, pos=[0,307,0], rng=0xe553, SaveFlags=0x1f00018f, zero RAM edits). Credits: TASVideos 7310M authors + July 2026 WMotR IL authors (sm64expert, DyllonStej, Alexpalix1, Crackhex, MKDasher). Plays on the US ROM.",
+  "file": "obrrt2/us-120star-wr-2026-12-10-128787-vi267189.m64",
+  "start": 0,
+  "important": true,
+  "regions": [
+   {
+    "from": 1,
+    "to": 38750,
+    "label": "7310M Reference Prefix (V000\u2013V028)",
+    "note": "Identical to TASVideos 7310M through BBH.",
+    "color": "#8b93a7"
+   },
+   {
+    "from": 38751,
+    "to": 54500,
+    "label": "DDD & HMC Camera-Only VI Lag Cuts (-24 VIs deterministic)",
+    "note": "Bit-exact cf=0x4 camera edits with stick inversion: V029 DDD +C_UP @f41,554 (-3 VIs) & @f41,691 (-8 VIs), V031 DDD +R @f45,243 (-7 VIs), V033 DDD +C_DOWN @f48,329 (-5 VIs), V036 HMC +R @f54,353 (-1 VI).",
+    "color": "#38bdf8"
+   },
+   {
+    "from": 124582,
+    "to": 125787,
+    "label": "V98 WMotR \u2014 -21f Wing Mario over the Rainbow",
+    "note": "1,089f vs 7310M's 1,110f (-21f exact, -42 VIs). Credits: sm64expert, DyllonStej, Alexpalix1, Crackhex, MKDasher.",
+    "color": "#22c55e"
+   },
+   {
+    "from": 125788,
+    "to": 128787,
+    "label": "V99 BitS & Bowser 3 \u2014 120\u2605 (f127,498) & Grand Star (f128,786)",
+    "note": "267,189 deterministic VIs (-66 VIs vs 7310M 267,255). Verified bit-exact in WASM & real N64 libmupen64plus.",
+    "color": "#f43f5e"
+   }
+  ],
+  "links": [
+   {
+    "label": "Jump to V29 DDD VI Lag Cut (f41,500)",
+    "url": "?m64=replays/obrrt2/us-120star-wr-2026-12-10-128787-vi267189.m64&start=41500&land=41500&version=us&title=US%20120%E2%98%85%20WR%20V29%20DDD%20VI%20Cut"
+   },
+   {
+    "label": "Jump to -21f Save: V98 WMotR (f124,582)",
+    "url": "?m64=replays/obrrt2/us-120star-wr-2026-12-10-128787-vi267189.m64&start=124582&land=124582&version=us&title=US%20120%E2%98%85%20WR%20-21f%20WMotR"
+   },
+   {
+    "label": "Compare Side-by-Side vs Old US 7310M",
+    "url": "?delta=1&left=us_wr&right=us_7310m&star=WMotR:0x01"
+   },
+   {
+    "label": "Download .m64 (Mupen64-rr / TASVideos)",
+    "url": "replays/obrrt2/us-120star-wr-2026-12-10-128787-vi267189.m64",
+    "download": "us-120star-wr-2026-12-10-128787-vi267189.m64"
+   },
+   {
+    "label": "Download .m64 (Mupen64Plus +1f)",
+    "url": "replays/obrrt2/us-120star-wr-2026-12-10-128787-vi267189-mupen64plus.m64",
+    "download": "us-120star-wr-2026-12-10-128787-vi267189-mupen64plus.m64"
+   },
+   {
+    "label": "Venturi 3D Routes & Gates (?venturi=1&panel=gates)",
+    "url": "?venturi=1&panel=gates"
+   }
+  ]
+ },
+ {
+  "date": "2026-12-10",
+  "title": "JP 120-star run, live master: 129,249 frames (71:48.3), Grand Star",
+  "description": "Live Japanese-ROM 120-star master, from power-on to the Grand Star, 129,249 frames (71:48.3). That is +441 frames (14.7s) vs the US TASVideos 7310M WR (128,808 frames). Built with oss2 (atlas_search) and Frame-0 splicing, zero RAM edits: 120 stars at frame 127,946, Grand Star at 129,249. Plays on the JP ROM.",
+  "file": "obrrt2/jp120-live-129249.m64",
+  "start": 0,
+  "important": true,
+  "links": [
+   {
+    "label": "Live Star Frame Delta & Side-by-Side Comparison (?delta=1)",
+    "url": "?delta=1"
+   }
+  ]
+ },
+ {
   "date": "2026-12-09T09:27:00Z",
   "title": "US 120-star World Record (-21f vs 7310M): 128,787 frames (71:32.9), Grand Star [2026-12-09 09:27 UTC]",
   "description": "Published 2026-12-09 09:27 UTC. US-ROM 120-star World Record: 128,787 inputs (-21f vs TASVideos 7310M's 128,808, -17f vs prior 128,804), Frame-0 verified in sm64-binds WASM AND bit-exact on real N64 libmupen64plus (L34A1 JUMBO_STAR_CUTSCENE 0x1909 at f128,786, pos=[0, 307, 0], 120/120 stars, 15/15 main courses 0x7f, rng=0xe553, SaveFlags=0x1f00018f, zero RAM edits). How it saves -21f: directly integrates the 2026 Wing Mario over the Rainbow (-21f, 1,089f in-level vs 7310M's 1,110f; inputs extracted from wmotr_1091.mp4 HUD) at V98 WMotR (f124,582\u2013f125,787, Star #119 at f125,671, L6A2 at f125,787), then freewheels verbatim through RNG/GT-invariant V99 BitS + Bowser 3 (120th star at f127,498, Grand Star at f128,786). Attribution & disclosure: credits TASVideos 7310M authors and the July 2026 WMotR IL authors (sm64expert, DyllonStej, Alexpalix1, Crackhex, MKDasher); this US run reuses 7310M inputs outside V98 WMotR (f124,582..f125,787). Plays on the US ROM.",

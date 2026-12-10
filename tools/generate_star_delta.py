@@ -72,7 +72,7 @@ INDEX_JSON = FRONTEND_PUBLIC / "replays" / "index.json"
 
 DEFAULT_JP_MASTER = OSS2_ROOT / "runs/ds_swarm/master_live_120star_jp.m64"
 DEFAULT_US_REF = Path("/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64")
-DEFAULT_US_WR = REPLAYS_OBRRT2 / "us-120star-wr-2026-12-09-128787.m64"
+DEFAULT_US_WR = REPLAYS_OBRRT2 / "us-120star-wr-2026-12-10-128787-vi267189.m64"
 
 COURSE_FULL_NAMES = {
     "BOB": "Bob-omb Battlefield",
