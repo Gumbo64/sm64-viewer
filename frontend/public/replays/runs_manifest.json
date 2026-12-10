@@ -1,0 +1,165 @@
+{
+ "generated_at": "2026-12-10T01:33:30Z",
+ "reference_id": "us_7310m",
+ "reference": {
+  "name": "TASVideos 7310M",
+  "url": "https://tasvideos.org/7310M"
+ },
+ "matrix": {
+  "us": {
+   "frames": "us_vi",
+   "vi": "us_vi"
+  },
+  "jp": {
+   "frames": "jp_vi",
+   "vi": "jp_vi"
+  }
+ },
+ "aliases": {
+  "jp_frames": "jp_vi",
+  "us_frames": "us_vi",
+  "us_wr": "us_vi",
+  "jp_master": "jp_vi",
+  "ref": "us_7310m"
+ },
+ "runs": [
+  {
+   "id": "jp_vi",
+   "short": "JP Master",
+   "label": "JP 120★ Master (129,250f · 268,946 VIs)",
+   "rom": "jp",
+   "track": "frames+vi",
+   "roles": [
+    "vi",
+    "frames"
+   ],
+   "timestamp": "2026-12-10",
+   "file": "obrrt2/jp120-live-2026-12-10-129249-vi268946.m64",
+   "file_mupen64plus": "obrrt2/jp120-live-2026-12-10-129249-vi268946-mupen64plus.m64",
+   "sha256": "a2310091ffa54881ac2c8e75a1aaba548f0d90adf1b7f3ba8d082bfca7529eef",
+   "sha256_mupen64plus": "96d6df8a48a746cc327062c3223be028ae63280ce14b602343bfacd0ef7e4bd4",
+   "inputs": 129249,
+   "frames": 129250,
+   "star_120_frame": 127946,
+   "grand_star_frame": 129249,
+   "vis": 268946,
+   "lag_vis": 10448,
+   "cf_safe": true,
+   "vi_json": "delta/vi_jp_vi.json",
+   "source": "runs/ds_swarm/master_live_120star_jp.m64",
+   "regions": []
+  },
+  {
+   "id": "us_vi",
+   "short": "US WR",
+   "label": "US 120★ WR (128,787f · 267,189 VIs)",
+   "rom": "us",
+   "track": "frames+vi",
+   "roles": [
+    "vi",
+    "frames"
+   ],
+   "timestamp": "2026-12-10T00:45:00Z",
+   "file": "obrrt2/us-120star-wr-2026-12-10-128787-vi267189.m64",
+   "file_mupen64plus": "obrrt2/us-120star-wr-2026-12-10-128787-vi267189-mupen64plus.m64",
+   "sha256": "7b47e442bd1c4ef00d901fde6f91df70fffed33384943a071bcc074d391596aa",
+   "sha256_mupen64plus": "ad7d008428d857ec09309af91ca500bf1d6ec0814581e1b603fa3b01b5efe2b5",
+   "inputs": 128787,
+   "frames": 128787,
+   "star_120_frame": 127498,
+   "grand_star_frame": 128786,
+   "vis": 267189,
+   "lag_vis": 9615,
+   "cf_safe": true,
+   "vi_json": "delta/vi_us_vi.json",
+   "source": "runs/ds_swarm/shared_notes/us_v88_vi_267189.m64",
+   "regions": [
+    {
+     "from": 1,
+     "to": 38750,
+     "label": "7310M Reference Prefix (V000–V028)",
+     "note": "Identical to TASVideos 7310M through BBH.",
+     "color": "#8b93a7"
+    },
+    {
+     "from": 38751,
+     "to": 54500,
+     "label": "DDD & HMC Camera-Only VI Lag Cuts (-24 VIs deterministic)",
+     "note": "Bit-exact cf=0x4 camera edits with stick inversion: V029 DDD +C_UP @f41,554 (-3 VIs) & @f41,691 (-8 VIs), V031 DDD +R @f45,243 (-7 VIs), V033 DDD +C_DOWN @f48,329 (-5 VIs), V036 HMC +R @f54,353 (-1 VI).",
+     "color": "#38bdf8"
+    },
+    {
+     "from": 124582,
+     "to": 125787,
+     "label": "V98 WMotR — -21f Wing Mario over the Rainbow",
+     "note": "1,089f vs 7310M's 1,110f (-21f exact, -42 VIs). Credits: sm64expert, DyllonStej, Alexpalix1, Crackhex, MKDasher.",
+     "color": "#22c55e"
+    },
+    {
+     "from": 125788,
+     "to": 128787,
+     "label": "V99 BitS & Bowser 3 — 120★ (f127,498) & Grand Star (f128,786)",
+     "note": "267,189 deterministic VIs (-66 VIs vs 7310M 267,255). Verified bit-exact in WASM & real N64 libmupen64plus.",
+     "color": "#f43f5e"
+    }
+   ]
+  },
+  {
+   "id": "us_7310m",
+   "short": "US 7310M (Ref)",
+   "label": "US 120★ Reference 7310M (128,808f · 267,255 VIs)",
+   "rom": "us",
+   "track": "ref",
+   "roles": [
+    "ref"
+   ],
+   "timestamp": "2025",
+   "file": "obrrt2/us120-7310m-128808.m64",
+   "file_mupen64plus": null,
+   "sha256": "15ad73b1334634632f08712b0f3d7a706971067b8e11e5ae1c212af04d29f1f4",
+   "sha256_mupen64plus": null,
+   "inputs": 128808,
+   "frames": 128808,
+   "star_120_frame": 127519,
+   "grand_star_frame": 128807,
+   "vis": 267255,
+   "lag_vis": 9639,
+   "cf_safe": true,
+   "vi_json": "delta/vi_us_7310m.json",
+   "source": "https://tasvideos.org/7310M",
+   "regions": []
+  }
+ ],
+ "pairs": [
+  {
+   "id": "jp_vi-us_vi",
+   "left": "jp_vi",
+   "right": "us_vi",
+   "delta_json": "delta/pair_jp_vi_vs_us_vi.json",
+   "default_star": "THI:0x40",
+   "default_vi_visit": "V071",
+   "frames_delta": 463,
+   "vis_delta": 1757
+  },
+  {
+   "id": "jp_vi-us_7310m",
+   "left": "jp_vi",
+   "right": "us_7310m",
+   "delta_json": "delta/pair_jp_vi_vs_us_7310m.json",
+   "default_star": "THI:0x40",
+   "default_vi_visit": "V071",
+   "frames_delta": 442,
+   "vis_delta": 1691
+  },
+  {
+   "id": "us_vi-us_7310m",
+   "left": "us_vi",
+   "right": "us_7310m",
+   "delta_json": "delta/pair_us_vi_vs_us_7310m.json",
+   "default_star": "WMOTR:0x01",
+   "default_vi_visit": "V098",
+   "frames_delta": -21,
+   "vis_delta": -66
+  }
+ ]
+}
