@@ -373,7 +373,7 @@ function LiveMatrix({ manifest, onRun }) {
           <tr>
             <th>ROM</th>
             <th>Input Frames (vs Ref)</th>
-            <th>Real-N64 VIs (vs Ref)</th>
+            <th>VI Estimate (vs Ref)</th>
           </tr>
         </thead>
         <tbody>

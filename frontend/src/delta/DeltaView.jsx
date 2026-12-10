@@ -452,7 +452,7 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
             <h1>Compare</h1>
             <span className="small muted">
               {leftMeta && rightMeta
-                ? `${leftShort} vs ${rightShort} · ${metric === 'vi' ? 'Real-N64 VIs' : 'Input Frames'} · ${isSameRom ? 'Same ROM' : 'Cross-ROM'}`
+                ? `${leftShort} vs ${rightShort} · ${metric === 'vi' ? 'VI Estimate' : 'Input Frames'} · ${isSameRom ? 'Same ROM' : 'Cross-ROM'}`
                 : 'Universal side-by-side: any 2 published runs'}
             </span>
           </div>
@@ -542,7 +542,7 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
                   title={data && !hasVi ? 'No deterministic VI data for this pair' : 'Deterministic real-N64 VIs per visit'}
                   data-testid="metric-vi-btn"
                 >
-                  Real-N64 VIs
+                  VI Estimate
                 </button>
               </div>
             </div>
@@ -637,7 +637,7 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
                   ) : null}
                 </section>
               ) : (
-                <section className="kpi-grid" aria-label="Real-N64 VI summary">
+                <section className="kpi-grid" aria-label="VI estimate summary">
                   {[
                     ['Left', leftMeta, vs?.left_vis, vs?.left_lag_vis],
                     ['Right', rightMeta, vs?.right_vis, vs?.right_lag_vis],
@@ -785,7 +785,7 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
                 <section className="stars-section" aria-label="Per-visit VI table">
                   <div className="section-head">
                     <h2>
-                      All Visits ({viRows.length} of {visits.length}) — {leftShort} vs {rightShort} (Real-N64 VIs)
+                      All Visits ({viRows.length} of {visits.length}) — {leftShort} vs {rightShort} (VI Estimate)
                     </h2>
                     <span className="small muted mono">Generated {data.generated_at}</span>
                   </div>
