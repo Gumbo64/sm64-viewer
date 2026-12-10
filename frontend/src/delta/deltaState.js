@@ -1,3 +1,7 @@
+// Universal Side-by-Side (Compare) state: everything about which runs exist comes from
+// public/replays/runs_manifest.json (written by `venturi_cli.py publish`); nothing about a
+// particular run (ids, frame counts, deltas, featured stars) is hardcoded here.
+
 const VALID_SORTS = new Set([
   'index',
   'course',
@@ -13,41 +17,18 @@ const VALID_SORTS = new Set([
 const VALID_DIRS = new Set(['asc', 'desc']);
 const VALID_PAIRS = new Set(['jp-us', 'unm-jp', 'unm-us']);
 const VALID_SPEEDS = new Set([0.25, 0.5, 1, 2, 4]);
+export const VALID_METRICS = new Set(['frames', 'vi']);
+export const VALID_VI_SORTS = new Set(['idx', 'abs', 'dvis', 'dlag', 'course']);
 
-export const DELTA_RUNS = [
-  {
-    id: 'us_wr',
-    label: 'New US WR (128,804f)',
-    short: 'New US WR',
-    version: 'us',
-    frames: 128804,
-  },
-  {
-    id: 'us_7310m',
-    label: 'Old US 7310M (128,808f)',
-    short: 'Old US 7310M',
-    version: 'us',
-    frames: 128808,
-  },
-  {
-    id: 'jp_master',
-    label: 'JP Master (129,266f)',
-    short: 'JP Master',
-    version: 'jp',
-    frames: 129266,
-  },
-];
-
-export const VALID_RUN_IDS = new Set(DELTA_RUNS.map((r) => r.id));
-
-export const DELTA_PRESETS = [
-  { id: 'us_wr-us_7310m', label: 'US New vs Old (-4f)', left: 'us_wr', right: 'us_7310m', highlight: true },
-  { id: 'jp_master-us_7310m', label: 'JP vs US 7310M', left: 'jp_master', right: 'us_7310m' },
-  { id: 'jp_master-us_wr', label: 'JP vs US WR', left: 'jp_master', right: 'us_wr' },
-];
-
-export const DEFAULT_LEFT_RUN = 'jp_master';
-export const DEFAULT_RIGHT_RUN = 'us_7310m';
+/** Pre-manifest run ids (old `?delta=1&left=…` links) -> 2D matrix cell [rom, metric]. */
+export const LEGACY_RUN_CELLS = {
+  us_wr: ['us', 'frames'],
+  us_frames: ['us', 'frames'],
+  us_vi: ['us', 'vi'],
+  jp_master: ['jp', 'vi'],
+  jp_frames: ['jp', 'frames'],
+  jp_vi: ['jp', 'vi'],
+};
 
 const SCROLL_STORAGE_KEY = 'sm64-viewer:delta-scroll';
 
@@ -64,31 +45,138 @@ export const DEFAULT_SORT_DIR = {
   peak: 'desc',
   unmerged: 'asc',
 };
+export const DEFAULT_VI_SORT_DIR = { idx: 'asc', abs: 'desc', dvis: 'asc', dlag: 'asc', course: 'asc' };
 
-/** Ensure (left, right) are valid and distinct run IDs. */
-export function normalizeRunPair(leftRaw, rightRaw) {
-  let left = VALID_RUN_IDS.has(leftRaw) ? leftRaw : DEFAULT_LEFT_RUN;
-  let right = VALID_RUN_IDS.has(rightRaw) ? rightRaw : DEFAULT_RIGHT_RUN;
+// ---------------------------------------------------------------------------
+// Manifest
+// ---------------------------------------------------------------------------
+
+let manifestPromise = null;
+
+/** Fetch (once per page) and validate runs_manifest.json. */
+export function fetchRunsManifest(base, fetchImpl = globalThis.fetch) {
+  if (!manifestPromise) {
+    manifestPromise = fetchImpl(`${base}replays/runs_manifest.json`)
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status} loading replays/runs_manifest.json`);
+        return r.json();
+      })
+      .then(validateManifest)
+      .catch((e) => {
+        manifestPromise = null;
+        throw e;
+      });
+  }
+  return manifestPromise;
+}
+
+/** For tests: forget the cached manifest promise. */
+export function resetManifestCache() {
+  manifestPromise = null;
+}
+
+export function validateManifest(raw) {
+  if (!raw || !Array.isArray(raw.runs) || !raw.runs.length) throw new Error('runs_manifest.json has no runs');
+  const ids = new Set(raw.runs.map((r) => r.id));
+  if (!ids.has(raw.reference_id)) throw new Error(`runs_manifest.json: reference_id ${raw.reference_id} is not a run`);
+  return { aliases: {}, matrix: {}, pairs: [], ...raw };
+}
+
+export function getRun(manifest, id) {
+  return manifest?.runs.find((r) => r.id === id) || null;
+}
+
+/** Map any run id (canonical, manifest alias, legacy `us_wr`/`jp_master`, or `ref`) to a manifest run id, else null. */
+export function resolveRunId(manifest, id) {
+  if (!manifest || !id) return null;
+  if (getRun(manifest, id)) return id;
+  if (id === 'ref' || id === 'reference') return manifest.reference_id;
+  const alias = manifest.aliases?.[id];
+  if (alias && getRun(manifest, alias)) return alias;
+  const cell = LEGACY_RUN_CELLS[id];
+  if (cell) {
+    const viaMatrix = manifest.matrix?.[cell[0]]?.[cell[1]];
+    if (viaMatrix && getRun(manifest, viaMatrix)) return viaMatrix;
+  }
+  return null;
+}
+
+/** The run (if any) whose canonical or +1f Mupen64Plus file is the replay at `source` (a URL or replays/-relative path). */
+export function runForFile(manifest, source) {
+  if (!manifest || !source) return null;
+  const tail = decodeURIComponent(String(source)).split('?')[0];
+  return (
+    manifest.runs.find(
+      (r) => (r.file && tail.endsWith(`replays/${r.file}`)) || (r.file && tail === r.file) || (r.file_mupen64plus && tail.endsWith(r.file_mupen64plus)),
+    ) || null
+  );
+}
+
+const MATRIX_LABEL = { us: 'US', jp: 'JP' };
+const METRIC_LABEL = { frames: 'Frames', vi: 'VI' };
+
+/** One-click preset pills auto-built from the 2D (US, JP) × (Frames, VI) matrix. */
+export function buildPresets(manifest) {
+  if (!manifest) return [];
+  const ref = manifest.reference_id;
+  const m = manifest.matrix || {};
+  const cell = (rom, metric) => resolveRunId(manifest, m[rom]?.[metric]);
+  const raw = [];
+  for (const rom of ['us', 'jp']) {
+    for (const metric of ['frames', 'vi']) {
+      raw.push({ label: `${MATRIX_LABEL[rom]} ${METRIC_LABEL[metric]} vs Ref`, left: cell(rom, metric), right: ref, metric });
+    }
+  }
+  raw.push({ label: 'JP vs US WR', left: cell('jp', 'vi'), right: cell('us', 'frames'), metric: 'frames' });
+  for (const rom of ['us', 'jp']) {
+    if (cell(rom, 'vi') !== cell(rom, 'frames'))
+      raw.push({ label: `${MATRIX_LABEL[rom]} VI vs ${MATRIX_LABEL[rom]} Frames`, left: cell(rom, 'vi'), right: cell(rom, 'frames'), metric: 'vi' });
+  }
+  const seen = new Set();
+  const out = [];
+  for (const p of raw) {
+    if (!p.left || !p.right || p.left === p.right) continue;
+    const id = `${p.left}-${p.right}-${p.metric}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push({ ...p, id, highlight: out.length === 0 });
+  }
+  return out;
+}
+
+/** The manifest's default comparison: the first preset (US Frames vs Ref), else the first pair. */
+export function defaultComparison(manifest) {
+  const p = buildPresets(manifest)[0];
+  if (p) return { left: p.left, right: p.right, metric: p.metric };
+  const pair = manifest?.pairs?.[0];
+  if (pair) return { left: pair.left, right: pair.right, metric: 'frames' };
+  return { left: manifest?.runs[0]?.id || null, right: manifest?.reference_id || null, metric: 'frames' };
+}
+
+/** Resolve (left, right) against the manifest into valid, distinct run ids. */
+export function normalizeRunPair(manifest, leftRaw, rightRaw) {
+  const def = defaultComparison(manifest);
+  let left = resolveRunId(manifest, leftRaw) || def.left;
+  let right = resolveRunId(manifest, rightRaw) || (left === def.right ? def.left : def.right);
   if (left === right) {
-    if (left === 'us_wr') right = 'us_7310m';
-    else if (left === 'us_7310m') right = 'us_wr';
-    else right = 'us_7310m';
+    const other = left === manifest.reference_id ? def.left : manifest.reference_id;
+    right = other && other !== left ? other : manifest.runs.find((r) => r.id !== left)?.id || right;
   }
   return { left, right };
 }
 
-/** Map any ordered (left, right) run pair to its static JSON file and whether to flip Left <-> Right. */
-export function resolveDeltaDataset(left, right) {
-  const pair = normalizeRunPair(left, right);
-  const key = `${pair.left}-${pair.right}`;
-  if (key === 'jp_master-us_7310m') return { file: 'delta/star_delta.json', swapped: false };
-  if (key === 'us_7310m-jp_master') return { file: 'delta/star_delta.json', swapped: true };
-  if (key === 'us_wr-us_7310m') return { file: 'delta/star_delta_us_wr_vs_7310m.json', swapped: false };
-  if (key === 'us_7310m-us_wr') return { file: 'delta/star_delta_us_wr_vs_7310m.json', swapped: true };
-  if (key === 'jp_master-us_wr') return { file: 'delta/star_delta_jp_vs_us_wr.json', swapped: false };
-  if (key === 'us_wr-jp_master') return { file: 'delta/star_delta_jp_vs_us_wr.json', swapped: true };
-  return { file: 'delta/star_delta.json', swapped: false };
+/** Precomputed pair dataset for an ordered (left, right), and whether to flip Left <-> Right. */
+export function findPair(manifest, left, right) {
+  for (const p of manifest?.pairs || []) {
+    if (p.left === left && p.right === right) return { pair: p, file: p.delta_json, swapped: false };
+    if (p.left === right && p.right === left) return { pair: p, file: p.delta_json, swapped: true };
+  }
+  return null;
 }
+
+// ---------------------------------------------------------------------------
+// Payload flipping (Left <-> Right)
+// ---------------------------------------------------------------------------
 
 function neg(v) {
   return v == null ? null : -v;
@@ -123,6 +211,37 @@ function flipDivergence(div) {
   };
 }
 
+function flipVisitVi(v) {
+  return {
+    ...v,
+    course: v.course_right ?? v.course,
+    course_right: v.course,
+    left: v.right,
+    right: v.left,
+    d_vis: neg(v.d_vis),
+    d_lag_vis: neg(v.d_lag_vis),
+    d_frames: neg(v.d_frames),
+    d_sec: neg(v.d_sec),
+    // star keys are taken from the (original) left run; same-visit stars are identical across runs.
+  };
+}
+
+function flipViSummary(s) {
+  if (!s) return s;
+  return {
+    ...s,
+    left_vis: s.right_vis,
+    right_vis: s.left_vis,
+    delta_vis: neg(s.delta_vis),
+    left_lag_vis: s.right_lag_vis,
+    right_lag_vis: s.left_lag_vis,
+    delta_lag_vis: neg(s.delta_lag_vis),
+    delta_sec: neg(s.delta_sec),
+    visits_faster: s.visits_slower,
+    visits_slower: s.visits_faster,
+  };
+}
+
 /** Return a new delta payload with Left and Right swapped symmetrically. */
 export function flipDeltaPayload(raw) {
   if (!raw) return raw;
@@ -151,7 +270,7 @@ export function flipDeltaPayload(raw) {
       exit_delta: neg(s.exit_delta),
       stars_faster: s.stars_slower,
       stars_slower: s.stars_faster,
-      // When flipped so JP is on the right, keep unmerged pool metrics tied to JP if present
+      // Unmerged JP candidates are tied to the original (JP) left run.
       unmerged_count: 0,
       unmerged_raw_save: 0,
       unmerged_same_prefix_save: 0,
@@ -177,14 +296,16 @@ export function flipDeltaPayload(raw) {
       divergence: flipDivergence(st.divergence),
       unmerged_ids: [],
     })),
+    visits_vi: (raw.visits_vi || []).map(flipVisitVi),
+    vi_summary: flipViSummary(raw.vi_summary),
     unmerged: [],
   };
 }
 
-/** Resolve a star param (either 'RR:0x01' key or numeric '109' 1-based index) against loaded stars. */
+/** Resolve a star param (a COURSE:0xMASK key, any case, or a 1-based star index) against loaded stars. */
 export function resolveStarKeyParam(starParam, stars) {
   if (!starParam || !stars?.length) return '';
-  const direct = stars.find((s) => s.key === starParam);
+  const direct = stars.find((s) => s.key === starParam) || stars.find((s) => s.key.toLowerCase() === String(starParam).toLowerCase());
   if (direct) return direct.key;
   const idxNum = Number(starParam);
   if (Number.isInteger(idxNum) && idxNum >= 1) {
@@ -194,57 +315,115 @@ export function resolveStarKeyParam(starParam, stars) {
   return '';
 }
 
+/** Resolve a visit param ('V029', 'v29' or '29') against loaded visits_vi. */
+export function resolveVisitParam(visitParam, visits) {
+  if (!visitParam || !visits?.length) return '';
+  const m = /^v?0*(\d+)$/i.exec(String(visitParam).trim());
+  if (!m) return '';
+  const idx = Number(m[1]);
+  return visits.find((v) => v.idx === idx)?.visit || '';
+}
+
+/** Sort + filter per-visit VI rows. */
+export function sortVisits(visits, { sortBy = 'abs', sortDir, query = '', changedOnly = false } = {}) {
+  const dir = (sortDir || DEFAULT_VI_SORT_DIR[sortBy] || 'asc') === 'asc' ? 1 : -1;
+  const q = query.trim().toLowerCase();
+  let list = visits || [];
+  if (changedOnly) list = list.filter((v) => v.d_vis !== 0);
+  if (q) list = list.filter((v) => `${v.visit} ${v.course} ${(v.star_keys || []).join(' ')}`.toLowerCase().includes(q));
+  const key = {
+    idx: (v) => v.idx,
+    abs: (v) => Math.abs(v.d_vis),
+    dvis: (v) => v.d_vis,
+    dlag: (v) => v.d_lag_vis,
+    course: (v) => v.course,
+  }[VALID_VI_SORTS.has(sortBy) ? sortBy : 'abs'];
+  return [...list].sort((a, b) => {
+    const ka = key(a);
+    const kb = key(b);
+    const cmp = typeof ka === 'string' ? ka.localeCompare(kb) : ka - kb;
+    return cmp !== 0 ? cmp * dir : a.idx - b.idx;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// URL state
+// ---------------------------------------------------------------------------
+
 /**
- * Parse Delta Viewer run pair, search, column-sort, pool, and DualPlayer options from URLSearchParams.
+ * Parse Compare state from URLSearchParams. Run ids stay raw here (the manifest resolves them):
+ *   ?compare=<left>,<right>&metric=frames|vi&star=<KEY>&visit=<VNNN>&sync=vi|frames
+ * Legacy: ?delta=1[&left=us_wr&right=us_7310m | &pair=us_wr-us_7310m]&star=…
  */
 export function readDeltaState(q) {
   const sortRaw = q.get('sort');
   const dirRaw = q.get('dir');
   const pairRaw = q.get('pair');
   const spdNum = Number(q.get('spd'));
+  const metricRaw = q.get('metric');
+  const syncRaw = q.get('sync');
+  const vsortRaw = q.get('vsort');
+  const vdirRaw = q.get('vdir');
 
-  let leftRaw = q.get('left');
-  let rightRaw = q.get('right');
-  // Support shorthand ?delta=1&pair=us_wr-us_7310m as well as explicit left/right params
+  let left = '';
+  let right = '';
+  const cmp = q.get('compare');
+  if (cmp) {
+    const [a, b] = cmp.split(',').map((s) => s.trim());
+    left = a || '';
+    right = b || '';
+  }
+  if (!left) left = q.get('left') || '';
+  if (!right) right = q.get('right') || '';
+  // A bare legacy `?delta=1` always meant "JP master vs the US reference".
+  if (!cmp && q.has('delta') && !left && !right && !(pairRaw && pairRaw.includes('-'))) {
+    left = 'jp_vi';
+    right = 'ref';
+  }
   let dualPair = 'jp-us';
   if (pairRaw && VALID_PAIRS.has(pairRaw)) {
     dualPair = pairRaw;
   } else if (pairRaw && pairRaw.includes('-')) {
     const [pLeft, pRight] = pairRaw.split('-');
-    if (VALID_RUN_IDS.has(pLeft) && VALID_RUN_IDS.has(pRight)) {
-      if (!leftRaw) leftRaw = pLeft;
-      if (!rightRaw) rightRaw = pRight;
-    }
+    if (!left) left = pLeft;
+    if (!right) right = pRight;
   }
 
-  const { left, right } = normalizeRunPair(leftRaw, rightRaw);
   const sortBy = VALID_SORTS.has(sortRaw) ? sortRaw : 'index';
   const sortDir = VALID_DIRS.has(dirRaw) ? dirRaw : DEFAULT_SORT_DIR[sortBy] || 'asc';
+  const viSortBy = VALID_VI_SORTS.has(vsortRaw) ? vsortRaw : 'abs';
+  const viSortDir = VALID_DIRS.has(vdirRaw) ? vdirRaw : DEFAULT_VI_SORT_DIR[viSortBy];
 
   return {
     left,
     right,
+    metric: VALID_METRICS.has(metricRaw) ? metricRaw : '',
     query: q.get('q') || '',
     sortBy,
     sortDir,
+    viSortBy,
+    viSortDir,
+    changedOnly: q.get('vch') === '1',
     poolOpen: q.get('pool') !== '0',
     starKey: q.get('star') || '',
+    visitKey: q.get('visit') || '',
     pair: dualPair,
     unmergedId: q.get('unm') || '',
     speed: VALID_SPEEDS.has(spdNum) ? spdNum : 1,
+    sync: syncRaw === 'vi' || syncRaw === 'frames' ? syncRaw : '',
   };
 }
 
-/**
- * Serialize Delta Viewer state to clean URL query params (omitting defaults).
- */
+/** Effective metric / sync mode (blank = defaults: metric frames, sync follows the metric). */
+export const effectiveMetric = (s) => (VALID_METRICS.has(s?.metric) ? s.metric : 'frames');
+export const effectiveSync = (s) => (s?.sync === 'vi' || s?.sync === 'frames' ? s.sync : effectiveMetric(s));
+
+/** Serialize Compare state to clean URL query params (omitting defaults). */
 export function deltaStateToQuery(s = {}) {
-  const out = { delta: '1' };
-  const { left, right } = normalizeRunPair(s.left, s.right);
-  if (left !== DEFAULT_LEFT_RUN || right !== DEFAULT_RIGHT_RUN) {
-    out.left = left;
-    out.right = right;
-  }
+  const out = { compare: s.left && s.right ? `${s.left},${s.right}` : '' };
+  const metric = effectiveMetric(s);
+  if (metric !== 'frames') out.metric = metric;
+  if (s.sync && s.sync !== metric) out.sync = s.sync;
   if (s.query) out.q = s.query;
   const sortBy = s.sortBy && VALID_SORTS.has(s.sortBy) ? s.sortBy : 'index';
   const sortDir = s.sortDir && VALID_DIRS.has(s.sortDir) ? s.sortDir : DEFAULT_SORT_DIR[sortBy] || 'asc';
@@ -252,7 +431,15 @@ export function deltaStateToQuery(s = {}) {
     out.sort = sortBy;
     out.dir = sortDir;
   }
+  const vsort = VALID_VI_SORTS.has(s.viSortBy) ? s.viSortBy : 'abs';
+  const vdir = VALID_DIRS.has(s.viSortDir) ? s.viSortDir : DEFAULT_VI_SORT_DIR[vsort];
+  if (vsort !== 'abs' || vdir !== DEFAULT_VI_SORT_DIR.abs) {
+    out.vsort = vsort;
+    out.vdir = vdir;
+  }
+  if (s.changedOnly) out.vch = '1';
   if (s.poolOpen === false) out.pool = '0';
+  if (s.visitKey) out.visit = s.visitKey;
   if (s.starKey) {
     out.star = s.starKey;
     if (s.pair && s.pair !== 'jp-us' && VALID_PAIRS.has(s.pair)) out.pair = s.pair;
@@ -261,6 +448,76 @@ export function deltaStateToQuery(s = {}) {
   }
   return out;
 }
+
+/** `?run=<id>&start=<F>` deep link -> { runId, start }. */
+export function readRunLink(q) {
+  const runId = q.get('run') || '';
+  const start = Math.max(0, Number(q.get('start')) || 0);
+  return runId ? { runId, start } : null;
+}
+
+// ---------------------------------------------------------------------------
+// Real-N64 VI clock (VI-paced real-time sync)
+// ---------------------------------------------------------------------------
+
+/** Decode a compact vi_<id>.json sparse lag map into Map(frame -> vi_delta) (absent = `default`, 2). */
+export function decodeLagMap(viDoc) {
+  const lag = viDoc?.lag;
+  const map = new Map();
+  if (!lag) return { map, fallback: 2 };
+  let f = 0;
+  const gaps = lag.f || [];
+  const ds = lag.d || [];
+  for (let i = 0; i < gaps.length && i < ds.length; i++) {
+    f += gaps[i];
+    map.set(f, ds[i]);
+  }
+  return { map, fallback: lag.default ?? 2 };
+}
+
+/** VIs spent consuming input frame `f` (state f -> f+1). */
+export function viDelta(lag, f) {
+  if (!lag) return 2;
+  const d = lag.map.get(f);
+  return d == null ? lag.fallback : d;
+}
+
+/** cum[r] = VIs elapsed from `start` to `start + r` (r = 0..len). */
+export function buildViClock(lag, start, len) {
+  const cum = new Float64Array(len + 1);
+  for (let r = 0; r < len; r++) cum[r + 1] = cum[r] + viDelta(lag, start + r);
+  return cum;
+}
+
+/** Largest r with cum[r] <= vi (the frame a run has reached after `vi` real VIs). */
+export function frameAtVi(cum, vi) {
+  let lo = 0;
+  let hi = cum.length - 1;
+  if (vi >= cum[hi]) return hi;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (cum[mid] <= vi) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+/** Signed integer with thousands separators (VIs). */
+export function fmtVis(n) {
+  if (n == null) return '—';
+  return n > 0 ? `+${n.toLocaleString('en-US')}` : n.toLocaleString('en-US');
+}
+
+/** Signed seconds for a VI count (60 VIs = 1 s). */
+export function fmtSec(vis) {
+  if (vis == null) return '—';
+  const s = vis / 60;
+  return `${s > 0 ? '+' : ''}${s.toFixed(2)}s`;
+}
+
+// ---------------------------------------------------------------------------
+// Scroll restore
+// ---------------------------------------------------------------------------
 
 export function saveDeltaScroll(y) {
   try {

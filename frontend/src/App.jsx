@@ -12,7 +12,7 @@ import RoutesView from './routes/RoutesView';
 import ArView from './ar/ArView';
 import EvoView from './evo/EvoView';
 import DeltaView from './delta/DeltaView';
-import { deltaStateToQuery, readDeltaState } from './delta/deltaState';
+import { deltaStateToQuery, fetchRunsManifest, getRun, readDeltaState, readRunLink, resolveRunId, runForFile } from './delta/deltaState';
 import EmbedPlayer from './delta/EmbedPlayer';
 import { savePending, takePending } from './lib/pending';
 import { regionsFor } from './lib/regions';
@@ -31,15 +31,29 @@ function setQuery(params, { push = false } = {}) {
   url.search = '';
   // An empty ?tree= or ?oss= still opens that view (its run list).
   for (const [k, v] of Object.entries(params))
-    if (v !== undefined && v !== null && (v !== '' || k === 'tree' || k === 'oss' || k === 'oss2' || k === 'venturi' || k === 'routes' || k === 'ar' || k === 'evo' || k === 'delta')) url.searchParams.set(k, v);
-  if (url.search === window.location.search) return;
-  if (push) window.history.pushState(null, '', url);
-  else window.history.replaceState(null, '', url);
+    if (v !== undefined && v !== null && (v !== '' || k === 'tree' || k === 'oss' || k === 'oss2' || k === 'venturi' || k === 'routes' || k === 'ar' || k === 'evo' || k === 'delta' || k === 'compare')) url.searchParams.set(k, v);
+  // Keep `?compare=<left>,<right>` readable (URLSearchParams escapes the comma).
+  const search = url.search.replace(/%2C/gi, ',').replace(/%3A/gi, ':');
+  if (search === window.location.search) return;
+  const dest = `${url.pathname}${search}${url.hash}`;
+  if (push) window.history.pushState(null, '', dest);
+  else window.history.replaceState(null, '', dest);
 }
 
 // The tree view's state from the URL, and back.
 const treeParams = (q) => ({ run: q.get('tree') || undefined, zone: q.get('zone') ?? undefined, node: q.get('node') ?? undefined, static: q.get('static') ?? undefined });
 const treeUrl = (s) => ({ tree: s.run ?? '', zone: s.zone, node: s.node ?? undefined, static: s.static });
+const BASE_URL = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+
+/** `?compare=` link for a run against the manifest reference (or, for the reference itself, vs the US Frames WR). */
+function compareLinkFor(manifest, run) {
+  if (!manifest || !run) return null;
+  const ref = manifest.reference_id;
+  const other = run.id === ref ? resolveRunId(manifest, manifest.matrix?.us?.frames) : ref;
+  if (!other || other === run.id) return null;
+  const metric = run.roles?.includes('vi') && !run.roles?.includes('frames') ? 'vi' : 'frames';
+  return { href: `${BASE_URL}?compare=${run.id},${other}${metric === 'vi' ? '&metric=vi' : ''}`, label: run.id === ref ? 'Compare vs US WR' : 'Compare vs Ref' };
+}
 
 function Main() {
   const [replay, setReplay] = useState(null);
@@ -108,12 +122,36 @@ function Main() {
     return () => URL.revokeObjectURL(u);
   }, [replay]);
   const m64DownloadHref = replay?.source || blobM64Url || null;
+  // Published runs (runs_manifest.json): +1f Mupen64Plus twin downloads and "Compare vs …" links.
+  const [manifest, setManifest] = useState(null);
+  useEffect(() => {
+    fetchRunsManifest(BASE_URL).then(setManifest, () => setManifest(null));
+  }, []);
+  const currentRun = runForFile(manifest, replay?.source);
+  const compareLink = compareLinkFor(manifest, currentRun);
+  // Not in the manifest (e.g. an older timeline WR): offer a `-mupen64plus.m64` sibling if one is hosted.
+  const [siblingTwin, setSiblingTwin] = useState(null);
+  useEffect(() => {
+    setSiblingTwin(null);
+    const src = replay?.source;
+    if (!src || currentRun || !/\.m64$/i.test(src) || /-mupen64plus\.m64$/i.test(src)) return undefined;
+    let cancelled = false;
+    const twin = src.replace(/\.m64$/i, '-mupen64plus.m64');
+    fetch(twin, { method: 'HEAD' })
+      .then((r) => {
+        if (!cancelled && r.ok && !/html/.test(r.headers.get('content-type') ?? '')) setSiblingTwin(twin);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [replay?.source, currentRun]);
   const m64DownloadName = (() => {
     const raw = (replay?.source ? decodeURIComponent(replay.source.split('/').pop() || '') : replay?.name || 'replay.m64').trim();
     return /\.m64$/i.test(raw) ? raw : `${raw.replace(/[^a-zA-Z0-9._-]+/g, '_') || 'replay'}.m64`;
   })();
-  const isUsWrReplay = Boolean(replay?.source && replay.source.includes('us-120star-wr-2026-12-09-128804.m64'));
-  const mupenPlusHref = isUsWrReplay ? replay.source.replace(/\.m64$/, '-mupen64plus.m64') : null;
+  const mupenPlusHref = currentRun?.file_mupen64plus ? `${BASE_URL}replays/${currentRun.file_mupen64plus}` : siblingTwin;
+  const mupenPlusName = mupenPlusHref ? decodeURIComponent(mupenPlusHref.split('/').pop() || 'replay-mupen64plus.m64') : null;
   // The version the link or the file names (null: none), when it may differ
   // from `version` because its ROM isn't stored: the player says so.
   const [wanted, setWanted] = useState(null);
@@ -138,7 +176,7 @@ function Main() {
     [stored],
   );
 
-  const loadUrl = useCallback(async (url, start0 = 0, title, from, asked, land0) => {
+  const loadUrl = useCallback(async (url, start0 = 0, title, from, asked, land0, runId) => {
     setError(null);
     try {
       const r = await fetch(url);
@@ -150,11 +188,12 @@ function Main() {
       const got = await start(rep, { frame: start0, speed: 1, playing: true }, asked);
       // The link keeps the version it asked for (or the file names), not a fallback.
       setQuery({
-        m64: url,
+        // A published run keeps its clean `?run=<id>` deep link.
+        ...(runId ? { run: runId } : { m64: url }),
         start: start0 || undefined,
         land: land0 > 0 ? land0 : undefined,
-        title: title || undefined,
-        version: got.wanted ?? got.version,
+        title: runId ? undefined : title || undefined,
+        version: runId ? undefined : (got.wanted ?? got.version),
         ...back,
       });
     } catch (e) {
@@ -181,7 +220,17 @@ function Main() {
       } else {
         const q = new URLSearchParams(window.location.search);
         const landParam = q.get('land');
-        if (q.get('m64')) {
+        const runLink = readRunLink(q);
+        if (runLink && !q.get('m64')) {
+          try {
+            const m = await fetchRunsManifest(BASE_URL);
+            const run = getRun(m, resolveRunId(m, runLink.runId));
+            if (!run?.file) throw new Error(`unknown run "${runLink.runId}"`);
+            await loadUrl(`${BASE_URL}replays/${run.file}`, runLink.start, run.label, undefined, run.rom, landParam != null ? Number(landParam) : undefined, run.id);
+          } catch (e) {
+            setError(`Couldn't open ?run=${runLink.runId}: ${e.message ?? e}`);
+          }
+        } else if (q.get('m64')) {
           await loadUrl(
             q.get('m64'),
             Number(q.get('start')) || 0,
@@ -345,9 +394,11 @@ function Main() {
 
   const openDelta = () => {
     const dest = new URL(window.location.href);
-    dest.search = '?delta=1';
+    dest.search = '?compare=';
     window.location.href = dest.toString();
   };
+
+  const openRun = (run, start0 = 0) => loadUrl(`${BASE_URL}replays/${run.file}`, start0, run.label, undefined, run.rom, undefined, run.id);
 
   if (preparing)
     return (
@@ -450,7 +501,7 @@ function Main() {
         }}
       />
     );
-  if (!replay) return <ReplayPicker onFile={loadFile} onUrl={loadUrl} onTree={openTree} onOss={openOss} onOss2={openOss2} onGates={openGates} onRoutes={openRoutes} onAr={openAr} onEvo={openEvo} onDelta={openDelta} error={error} />;
+  if (!replay) return <ReplayPicker onFile={loadFile} onUrl={loadUrl} onTree={openTree} onOss={openOss} onOss2={openOss2} onGates={openGates} onRoutes={openRoutes} onAr={openAr} onEvo={openEvo} onDelta={openDelta} onRun={openRun} error={error} />;
   return (
     <>
       <Viewer
@@ -459,7 +510,7 @@ function Main() {
         onRewind={rewind}
         onClose={close}
         playerOptions={backTo?.back === 'evo' ? { headless: false } : undefined}
-        backLabel={backTo ? ({ oss: '← Cells', oss2: '← Venturi', venturi: '← Venturi', routes: '← Route', ar: '← Session', evo: '← Evolution', delta: '← Delta' }[backTo.back] ?? '← Tree') : '← Replays'}
+        backLabel={backTo ? ({ oss: '← Cells', oss2: '← Venturi', venturi: '← Venturi', routes: '← Route', ar: '← Session', evo: '← Evolution', delta: '← Compare' }[backTo.back] ?? '← Tree') : '← Replays'}
         makePlayer={makePlayer}
         topbarExtra={(view) => (
           <>
@@ -479,11 +530,16 @@ function Main() {
               <a
                 className="download-m64-btn secondary"
                 href={mupenPlusHref}
-                download="us-120star-wr-2026-12-09-128804-mupen64plus.m64"
+                download={mupenPlusName}
                 data-testid="download-m64-mupen-btn"
                 title="Download Mupen64Plus (+1f boot-poll) .m64"
               >
                 ⬇ Mupen64Plus
+              </a>
+            )}
+            {compareLink && (
+              <a className="download-m64-btn secondary" href={compareLink.href} data-testid="compare-vs-btn" title="Open the universal side-by-side viewer">
+                ◫ {compareLink.label}
               </a>
             )}
             {wanted && wanted !== version && (
@@ -525,7 +581,7 @@ export default function App() {
   if (q.get('embed') === '1') {
     return <EmbedPlayer />;
   }
-  if (q.has('delta') && !q.get('m64')) {
+  if ((q.has('delta') || q.has('compare')) && !q.get('m64') && !q.get('run')) {
     const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
     return (
       <DeltaView

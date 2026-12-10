@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { VERSION_LABEL, VERSION_NAME } from '../lib/roms';
+import { buildViClock, frameAtVi } from './deltaState';
 
 const BASE = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 const DUAL_SPEEDS = [0.25, 0.5, 1, 2, 4];
 const FPS = 30;
+const VI_PER_SEC = 60;
 
 const EVENT_ICON = {
   selector_pad: '⏱',
@@ -167,6 +169,10 @@ export default function DualPlayer({
   initialSpeed = 1,
   storedRoms,
   romRevision,
+  leftLag = null,
+  rightLag = null,
+  syncMode = 'frames',
+  onSyncModeChange,
   onRequestAddRom,
   onOpenSolo,
   onOptionsChange,
@@ -305,6 +311,36 @@ export default function DualPlayer({
 
   const visitLen = Math.max(1, config?.div?.visit_len || 1);
 
+  // Real-N64 VI clock: cum[r] = VIs elapsed from the aligned spawn frame to +r frames on each side.
+  // In VI-paced mode the master clock counts VIs; each pane shows the frame it has reached after that
+  // many real VIs, so the run with less lag visibly pulls ahead during lag clusters.
+  const viClock = useMemo(() => {
+    if (!config || config.pair !== 'jp-us' || !leftLag || !rightLag) return null;
+    const cumL = buildViClock(leftLag, config.left.alignFrame, visitLen);
+    const cumR = buildViClock(rightLag, config.right.alignFrame, visitLen);
+    return { cumL, cumR, max: Math.max(cumL[visitLen], cumR[visitLen]) };
+  }, [config, leftLag, rightLag, visitLen]);
+  const viMode = syncMode === 'vi' && Boolean(viClock);
+  const posMax = viMode ? viClock.max : visitLen;
+  // Master position <-> per-pane relative frames.
+  const relsAt = useCallback(
+    (pos) => {
+      if (!viMode) {
+        const r = Math.max(0, Math.min(visitLen, Math.round(pos)));
+        return { l: r, r };
+      }
+      return { l: frameAtVi(viClock.cumL, pos), r: frameAtVi(viClock.cumR, pos) };
+    },
+    [viMode, viClock, visitLen],
+  );
+  const posFromLeftRel = useCallback(
+    (rel) => {
+      const r = Math.max(0, Math.min(visitLen, Math.round(rel)));
+      return viMode ? viClock.cumL[r] : r;
+    },
+    [viMode, viClock, visitLen],
+  );
+
   const leftInitStartRef = useRef({ key: '', start: 0, land: 0, vend: 0 });
   if (config && leftInitStartRef.current.key !== leftMountKey) {
     leftInitStartRef.current = {
@@ -342,6 +378,10 @@ export default function DualPlayer({
   const [activeEventIdx, setActiveEventIdx] = useState(null);
   const [dragRel, setDragRel] = useState(null);
   const [barrierActive, setBarrierActive] = useState(false);
+  // Switching between frame lockstep and VI pacing changes the master clock's units: pause first.
+  useEffect(() => {
+    setIsPlaying(false);
+  }, [viMode]);
 
   // Refs for parent-driven lockstep clock & seek barrier
   const leftStateRef = useRef(null);
@@ -349,19 +389,23 @@ export default function DualPlayer({
   const leftStatusRef = useRef('booting');
   const rightStatusRef = useRef('waiting');
   const configRef = useRef(config);
+  const relsAtRef = useRef(relsAt);
+  const clockRef = useRef({ viMode, posMax });
   const speedRef = useRef(speed);
   const audioSlotRef = useRef(audioSlot);
   const isPlayingRef = useRef(isPlaying);
   const wasPlayingBeforeDragRef = useRef(false);
-  // Master expected relative frame during lockstep stepping / seeking
-  const targetRelRef = useRef(0);
-  const barrierRef = useRef(null); // { leftTarget, rightTarget, playAfter } | null
+  // Master clock position (input frames, or real VIs in VI-paced mode) during stepping / seeking
+  const posRef = useRef(0);
+  const barrierRef = useRef(null); // { pos, leftTarget, rightTarget, playAfter } | null
 
   leftStateRef.current = leftState;
   rightStateRef.current = rightState;
   leftStatusRef.current = leftStatus;
   rightStatusRef.current = rightStatus;
   configRef.current = config;
+  relsAtRef.current = relsAt;
+  clockRef.current = { viMode, posMax };
   speedRef.current = speed;
   audioSlotRef.current = audioSlot;
   isPlayingRef.current = isPlaying;
@@ -442,92 +486,99 @@ export default function DualPlayer({
     if (leftDone && rightDone) {
       barrierRef.current = null;
       setBarrierActive(false);
-      targetRelRef.current = b.rel;
+      posRef.current = b.pos;
       if (b.playAfter) {
         setIsPlaying(true);
       }
     }
   }, [leftState, rightState, leftStatus, rightStatus]);
 
-  // Single Parent-Driven Master Lockstep Clock (0-frame L/R drift at ALL speeds!)
+  // Single Parent-Driven Master Clock: input-frame lockstep (0-frame L/R drift at every speed),
+  // or VI-paced real-time sync (both panes advance by their own measured per-frame vi_delta).
   useEffect(() => {
     if (!isPlaying) return;
     let rafId = 0;
     let lastTime = null;
     let debt = 0;
-    let inflightTarget = null; // rel frame we already sent `stepTo` for
+    let inflight = null; // { pos, l, r } we already sent `stepTo` for
+    let initialized = false;
 
     const tick = (time) => {
       if (!isPlayingRef.current) return;
       const cfg = configRef.current;
       if (!cfg) return;
-      const vLen = Math.max(1, cfg.div?.visit_len || 1);
+      const { viMode: vm, posMax: pMax } = clockRef.current;
+      const rels = relsAtRef.current;
       const lReady = leftStatusRef.current === 'ready';
       const rReady = rightStatusRef.current === 'ready';
       const lSt = leftStateRef.current;
       const rSt = rightStateRef.current;
 
-      // Pause clock cleanly while a seek barrier is active or either pane is seeking.
       if (barrierRef.current || lSt?.seeking || rSt?.seeking) {
         lastTime = time;
         debt = 0;
-        inflightTarget = null;
+        inflight = null;
+        initialized = false;
         rafId = requestAnimationFrame(tick);
         return;
       }
 
-      // If a previous lockstep stepTo is still waiting for either iframe's ACK, wait!
-      if (inflightTarget !== null) {
-        const lAck = !lReady || (lSt && lSt.frame === cfg.left.alignFrame + inflightTarget);
-        const rAck = !rReady || (rSt && rSt.frame === cfg.right.alignFrame + inflightTarget);
+      if (inflight !== null) {
+        const lAck = !lReady || (lSt && lSt.frame === cfg.left.alignFrame + inflight.l);
+        const rAck = !rReady || (rSt && rSt.frame === cfg.right.alignFrame + inflight.r);
         if (!lAck || !rAck) {
           lastTime = time;
           rafId = requestAnimationFrame(tick);
           return;
         }
-        targetRelRef.current = inflightTarget;
-        inflightTarget = null;
-      } else {
-        // Initialize masterRel from the ready pane(s)
-        const curL = lReady && lSt ? lSt.frame - cfg.left.alignFrame : null;
-        const curR = rReady && rSt ? rSt.frame - cfg.right.alignFrame : null;
-        const cur = curL != null && curR != null ? Math.min(curL, curR) : (curL ?? curR ?? 0);
-        targetRelRef.current = Math.max(0, Math.min(vLen, cur));
+        posRef.current = inflight.pos;
+        inflight = null;
+      } else if (!initialized) {
+        initialized = true;
+        posRef.current = Math.max(0, Math.min(pMax, posRef.current));
       }
 
-      if (targetRelRef.current >= vLen) {
+      if (posRef.current >= pMax) {
         setIsPlaying(false);
         return;
       }
 
       if (lastTime !== null) {
         const dt = Math.min(0.1, (time - lastTime) / 1000);
-        debt += dt * FPS * speedRef.current;
+        debt += dt * (vm ? VI_PER_SEC : FPS) * speedRef.current;
       }
       lastTime = time;
 
-      const maxBatch = speedRef.current >= 4 ? 4 : speedRef.current >= 2 ? 2 : 1;
+      const frameBatch = speedRef.current >= 4 ? 4 : speedRef.current >= 2 ? 2 : 1;
+      const maxBatch = vm ? frameBatch * 2 + 1 : frameBatch;
       const steps = Math.min(maxBatch, Math.floor(debt));
       if (steps >= 1) {
         debt -= steps;
-        const nextRel = Math.min(vLen, targetRelRef.current + steps);
-        if (nextRel > targetRelRef.current) {
-          inflightTarget = nextRel;
-          const allowAudio = speedRef.current === 1 && steps === 1;
-          if (lReady) {
+        const nextPos = Math.min(pMax, posRef.current + steps);
+        const cur = { l: lSt ? lSt.frame - cfg.left.alignFrame : 0, r: rSt ? rSt.frame - cfg.right.alignFrame : 0 };
+        const next = rels(nextPos);
+        const lNeed = lReady && next.l > cur.l;
+        const rNeed = rReady && next.r > cur.r;
+        if (!lNeed && !rNeed) {
+          // Pure lag VIs on both sides (or already there): advance the VI clock without stepping.
+          posRef.current = nextPos;
+        } else {
+          inflight = { pos: nextPos, l: lNeed ? next.l : cur.l, r: rNeed ? next.r : cur.r };
+          const allowAudio = speedRef.current === 1;
+          if (lNeed) {
             sendCmd('left', {
               cmd: 'stepTo',
-              frame: cfg.left.alignFrame + nextRel,
+              frame: cfg.left.alignFrame + next.l,
               safeLand: cfg.left.safeLand,
-              allowAudio: allowAudio && audioSlotRef.current === 'left',
+              allowAudio: allowAudio && next.l - cur.l === 1 && audioSlotRef.current === 'left',
             });
           }
-          if (rReady) {
+          if (rNeed) {
             sendCmd('right', {
               cmd: 'stepTo',
-              frame: cfg.right.alignFrame + nextRel,
+              frame: cfg.right.alignFrame + next.r,
               safeLand: cfg.right.safeLand,
-              allowAudio: allowAudio && audioSlotRef.current === 'right',
+              allowAudio: allowAudio && next.r - cur.r === 1 && audioSlotRef.current === 'right',
             });
           }
         }
@@ -551,10 +602,10 @@ export default function DualPlayer({
     setIsPlaying(false);
     setLeftPrewarm(null);
     setRightPrewarm(null);
-    targetRelRef.current = 0;
+    posRef.current = 0;
     const vLen = Math.max(1, config.div?.visit_len || 1);
     barrierRef.current = {
-      rel: 0,
+      pos: 0,
       leftTarget: config.left.alignFrame,
       rightTarget: config.right.alignFrame,
       playAfter: false,
@@ -588,6 +639,13 @@ export default function DualPlayer({
   const leftRel = leftState ? leftState.frame - config.left.alignFrame : 0;
   const rightRel = rightState ? rightState.frame - config.right.alignFrame : 0;
   const currentRel = Math.max(0, Math.min(visitLen, leftState ? leftRel : rightRel));
+  // Master clock position shown on the scrubber (VIs in VI-paced mode).
+  const currentPos = viMode
+    ? Math.max(
+        leftState ? viClock.cumL[Math.max(0, Math.min(visitLen, leftRel))] : 0,
+        rightState ? viClock.cumR[Math.max(0, Math.min(visitLen, rightRel))] : 0,
+      )
+    : currentRel;
 
   const anySeeking = Boolean(leftState?.seeking || rightState?.seeking || barrierActive);
   const anyReady = leftStatus === 'ready' || rightStatus === 'ready';
@@ -618,13 +676,14 @@ export default function DualPlayer({
   const isDialogDiverging = Boolean(curvePt && curvePt.tsA !== curvePt.tsB);
   const isDivergingNow = displayDist > 20 || isDialogDiverging;
 
-  const seekBothRel = (rel, playAfter = false) => {
-    const clamped = Math.max(0, Math.min(visitLen, Math.round(rel)));
-    const leftTarget = config.left.alignFrame + clamped;
-    const rightTarget = config.right.alignFrame + clamped;
+  const seekBothPos = (pos, playAfter = false) => {
+    const clamped = Math.max(0, Math.min(posMax, Math.round(pos)));
+    const rels = relsAt(clamped);
+    const leftTarget = config.left.alignFrame + rels.l;
+    const rightTarget = config.right.alignFrame + rels.r;
     setIsPlaying(false);
-    targetRelRef.current = clamped;
-    barrierRef.current = { rel: clamped, leftTarget, rightTarget, playAfter: !!playAfter };
+    posRef.current = clamped;
+    barrierRef.current = { pos: clamped, leftTarget, rightTarget, playAfter: !!playAfter };
     setBarrierActive(true);
     if (leftStatus === 'ready') {
       sendCmd('left', { cmd: 'seek', frame: leftTarget, safeLand: config.left.safeLand, playAfter: false });
@@ -633,34 +692,41 @@ export default function DualPlayer({
       sendCmd('right', { cmd: 'seek', frame: rightTarget, safeLand: config.right.safeLand, playAfter: false });
     }
   };
+  const seekBothRel = (rel, playAfter = false) => seekBothPos(posFromLeftRel(rel), playAfter);
+
+  // Are both panes exactly where the master clock says they should be?
+  const inSync = (() => {
+    const want = relsAt(currentPos);
+    return (!leftState || leftRel === want.l) && (!rightState || rightRel === want.r);
+  })();
 
   const togglePlay = () => {
     if (isPlaying) {
       setIsPlaying(false);
       sendCmd('all', { cmd: 'pause' });
+    } else if (leftStatus === 'ready' && rightStatus === 'ready' && !inSync) {
+      // Snap both panes onto the master clock before starting.
+      seekBothPos(viMode ? currentPos : Math.min(leftRel, rightRel), true);
     } else {
-      // Snap both panes to exact lockstep if they ever differed before starting.
-      if (leftStatus === 'ready' && rightStatus === 'ready' && leftRel !== rightRel) {
-        seekBothRel(Math.min(leftRel, rightRel), true);
-      } else {
-        setIsPlaying(true);
-      }
+      posRef.current = currentPos;
+      setIsPlaying(true);
     }
   };
 
   const stepBoth = (delta) => {
     setIsPlaying(false);
-    const nextRel = Math.max(0, Math.min(visitLen, currentRel + delta));
-    if (delta === 1 && !anySeeking && leftRel === rightRel) {
-      targetRelRef.current = nextRel;
-      if (leftStatus === 'ready') {
-        sendCmd('left', { cmd: 'stepTo', frame: config.left.alignFrame + nextRel, allowAudio: false });
+    const nextPos = Math.max(0, Math.min(posMax, currentPos + delta * (viMode ? 2 : 1)));
+    const next = relsAt(nextPos);
+    if (delta > 0 && !anySeeking && inSync && next.l >= leftRel && next.r >= rightRel) {
+      posRef.current = nextPos;
+      if (leftStatus === 'ready' && next.l > leftRel) {
+        sendCmd('left', { cmd: 'stepTo', frame: config.left.alignFrame + next.l, allowAudio: false });
       }
-      if (rightStatus === 'ready') {
-        sendCmd('right', { cmd: 'stepTo', frame: config.right.alignFrame + nextRel, allowAudio: false });
+      if (rightStatus === 'ready' && next.r > rightRel) {
+        sendCmd('right', { cmd: 'stepTo', frame: config.right.alignFrame + next.r, allowAudio: false });
       }
     } else {
-      seekBothRel(nextRel, false);
+      seekBothPos(nextPos, false);
     }
   };
 
@@ -770,6 +836,18 @@ export default function DualPlayer({
           </>
         )}
         <span className="spacer" />
+        {viMode && leftState && rightState && (
+          <span className="mono small vi-clock-readout" data-testid="vi-clock-readout" title="VI-paced real-time sync: both panes show where each run is after the same number of real N64 VIs">
+            ⏱ +{Math.round(currentPos).toLocaleString('en-US')} VIs ({(currentPos / 60).toFixed(2)}s) ·{' '}
+            {leftRel === rightRel ? (
+              'even'
+            ) : (
+              <b className={leftRel > rightRel ? 'pos-fast' : 'pos-slow'}>
+                {leftRel > rightRel ? config.left.shortLabel : config.right.shortLabel} +{Math.abs(leftRel - rightRel)}f ahead
+              </b>
+            )}
+          </span>
+        )}
         <span className="mono small muted">
           Visit +{currentRel}f / {visitLen}f
           {leftState && ` · L f${leftState.frame.toLocaleString('en-US')}`}
@@ -897,7 +975,7 @@ export default function DualPlayer({
       <div className="dual-timeline-block">
         <DivergenceBar
           div={div}
-          currentRel={dragRel ?? currentRel}
+          currentRel={currentRel}
           cachedFrac={cachedFrac}
           onSeekRel={(r) => seekBothRel(r, isPlaying)}
         />
@@ -905,8 +983,8 @@ export default function DualPlayer({
           type="range"
           className="dual-scrubber"
           min={0}
-          max={visitLen}
-          value={dragRel ?? currentRel}
+          max={posMax}
+          value={dragRel ?? currentPos}
           disabled={!anyReady}
           onMouseDown={() => {
             wasPlayingBeforeDragRef.current = isPlaying;
@@ -922,21 +1000,21 @@ export default function DualPlayer({
             const resume = wasPlayingBeforeDragRef.current;
             wasPlayingBeforeDragRef.current = false;
             setDragRel(null);
-            seekBothRel(v, resume);
+            seekBothPos(v, resume);
           }}
           onTouchEnd={(e) => {
             const v = Number(e.currentTarget.value);
             const resume = wasPlayingBeforeDragRef.current;
             wasPlayingBeforeDragRef.current = false;
             setDragRel(null);
-            seekBothRel(v, resume);
+            seekBothPos(v, resume);
           }}
           onKeyUp={(e) => {
             const v = Number(e.currentTarget.value);
             setDragRel(null);
-            seekBothRel(v, false);
+            seekBothPos(v, false);
           }}
-          aria-label="Synced visit timeline scrubber"
+          aria-label={viMode ? 'VI-paced visit timeline scrubber (real-N64 VIs)' : 'Synced visit timeline scrubber'}
         />
       </div>
 
@@ -970,6 +1048,29 @@ export default function DualPlayer({
               {s}×
             </button>
           ))}
+        </div>
+        <div className="seg-group" role="group" aria-label="Sync mode">
+          <button
+            className={`seg-btn${!viMode ? ' active' : ''}`}
+            onClick={() => onSyncModeChange?.('frames')}
+            title="Input-frame lockstep: both panes show the same relative input frame"
+            data-testid="sync-frames-btn"
+          >
+            Frame lockstep
+          </button>
+          <button
+            className={`seg-btn${viMode ? ' active' : ''}`}
+            onClick={() => onSyncModeChange?.('vi')}
+            disabled={!viClock}
+            title={
+              viClock
+                ? 'VI-paced real-time sync: each pane advances by its measured real-N64 vi_delta per frame (2, or 3+ on lag frames)'
+                : 'VI-paced sync needs deterministic vi_<id>.json lag maps for both runs (main pair only)'
+            }
+            data-testid="sync-vi-btn"
+          >
+            VI-paced
+          </button>
         </div>
         <span className="spacer" />
         {anyReady && Number.isFinite(cachedStatesCount) && (

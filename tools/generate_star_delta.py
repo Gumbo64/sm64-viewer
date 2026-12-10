@@ -1195,6 +1195,293 @@ def build_pair_payload(
     }
 
 
+# ---------------------------------------------------------------------------
+# Manifest-driven mode (`--spec`), used by `venturi_cli.py publish`
+# ---------------------------------------------------------------------------
+
+SPEC_GENERATOR_VERSION = 2
+
+
+def decode_lag(vi_doc: dict | None) -> dict[int, int]:
+    """Sparse per-input-frame VI deltas (only frames whose vi_delta != 2) from a compact `vi_<id>.json`."""
+    lag = (vi_doc or {}).get("lag") or {}
+    out: dict[int, int] = {}
+    f = 0
+    for gap, d in zip(lag.get("f") or [], lag.get("d") or []):
+        f += int(gap)
+        out[f] = int(d)
+    return out
+
+
+def build_visits_vi(left_vi: dict | None, right_vi: dict | None, left_trace_visits: list | None,
+                    right_trace_visits: list | None = None) -> list:
+    """Per-visit (V000..V099) deterministic real-N64 VI comparison, matched by visit index."""
+    if not left_vi or not right_vi:
+        return []
+    lv = {v["idx"]: v for v in left_vi.get("visits") or []}
+    rv = {v["idx"]: v for v in right_vi.get("visits") or []}
+    l_lag = decode_lag(left_vi)
+    r_lag = decode_lag(right_vi)
+
+    def spikes(lag: dict[int, int], f0: int, f1: int):
+        vals = [d for f, d in lag.items() if f0 <= f < f1 and d >= 3]
+        return len(vals), (max(vals) if vals else 0)
+
+    star_frames = [(v["star_frame"], f"{v['course']}:{v['mask']}") for v in (left_trace_visits or [])]
+    l_star = {f"{v['course']}:{v['mask']}": v for v in (left_trace_visits or [])}
+    r_star = {f"{v['course']}:{v['mask']}": v for v in (right_trace_visits or [])}
+
+    def span_vis(lag: dict[int, int], v: dict | None):
+        if not v or v.get("spawn_frame") is None:
+            return None
+        f0, f1 = v["spawn_frame"], v["star_frame"]
+        return 2 * (f1 - f0) + sum(d - 2 for f, d in lag.items() if f0 <= f < f1)
+
+    def watch_star(keys: list, course: str):
+        """The star whose spawn->grab span (what the dual player shows) carries the largest |ΔVIs|;
+        ties prefer the visit's own course (castle/hub stars can fall inside the visit span), then the last star."""
+        best, best_score = None, None
+        for i, k in enumerate(keys):
+            a_vis, b_vis = span_vis(l_lag, l_star.get(k)), span_vis(r_lag, r_star.get(k))
+            score = (abs(a_vis - b_vis) if a_vis is not None and b_vis is not None else -1,
+                     k.split(":")[0].lower() == course.lower(), i)
+            if best_score is None or score > best_score:
+                best, best_score = k, score
+        return best
+
+    out = []
+    for idx in sorted(set(lv) & set(rv)):
+        a, b = lv[idx], rv[idx]
+        keys = [k for sf, k in star_frames if a["start_frame"] < sf <= a["end_frame"]]
+        ls, lmax = spikes(l_lag, a["start_frame"], a["end_frame"])
+        rs, rmax = spikes(r_lag, b["start_frame"], b["end_frame"])
+        d_vis = a["dur_vis"] - b["dur_vis"]
+        out.append({
+            "visit": a["visit"],
+            "idx": idx,
+            "course": a["course"],
+            "course_right": b["course"],
+            "is_100c": bool(a.get("is_100c")),
+            "stars_out": a.get("stars_out"),
+            "star_keys": keys,
+            "primary_star_key": watch_star(keys, a["course"]),
+            "left": {
+                "start_frame": a["start_frame"], "end_frame": a["end_frame"],
+                "frames": a["dur_frames"], "vis": a["dur_vis"], "lag_vis": a["lag_vis"],
+                "spikes": ls, "max_vi_delta": lmax,
+            },
+            "right": {
+                "start_frame": b["start_frame"], "end_frame": b["end_frame"],
+                "frames": b["dur_frames"], "vis": b["dur_vis"], "lag_vis": b["lag_vis"],
+                "spikes": rs, "max_vi_delta": rmax,
+            },
+            "d_vis": d_vis,
+            "d_lag_vis": a["lag_vis"] - b["lag_vis"],
+            "d_frames": a["dur_frames"] - b["dur_frames"],
+            "d_sec": round(d_vis / 60.0, 3),
+        })
+    return out
+
+
+def pick_default_star(stars: list) -> str | None:
+    """Star with the largest non-zero |visit gameplay delta| (ties: earliest), else the first star."""
+    best = None
+    for s in stars:
+        d = s["delta"].get("gp")
+        if d is None or d == 0:
+            continue
+        if best is None or abs(d) > abs(best["delta"]["gp"]):
+            best = s
+    if best is None:
+        return stars[0]["key"] if stars else None
+    return best["key"]
+
+
+def pick_default_vi_visit(visits_vi: list) -> str | None:
+    """Visit with the largest non-zero |ΔVIs| (ties: earliest), else the first visit."""
+    best = None
+    for v in visits_vi:
+        if v["d_vis"] == 0:
+            continue
+        if best is None or abs(v["d_vis"]) > abs(best["d_vis"]):
+            best = v
+    if best is None:
+        return visits_vi[0]["visit"] if visits_vi else None
+    return best["visit"]
+
+
+def analyze_unmerged(master: dict, others: dict, copy_files: bool = True) -> dict:
+    """Frame-0 replay every UNMERGED_SPECS candidate against the JP `master` run.
+
+    Returns {other_id: [unmerged records with divergence_vs_us against that run]}.
+    """
+    master_by_key = {(v["course"], v["mask"]): v for v in master["visits"]}
+    idx_by_key = {f"{v['course']}:{v['mask']}": i for i, v in enumerate(master["visits"], start=1)}
+    others_by_key = {oid: {(v["course"], v["mask"]): v for v in run["visits"]} for oid, run in others.items()}
+    out: dict[str, list] = {oid: [] for oid in others}
+    for spec in UNMERGED_SPECS:
+        src = spec["src"]
+        if not src.exists():
+            print(f"      SKIP missing {spec['id']}: {src}")
+            continue
+        cand = replay_full_trace(src, forced_rom="jp", record_trace=True)
+        cand_by_key = {(v["course"], v["mask"]): v for v in cand["visits"]}
+        pkey = spec["primary"]
+        if pkey not in cand_by_key or pkey not in master_by_key:
+            print(f"      SKIP {spec['id']}: primary star {pkey} not reached")
+            continue
+        cv, mv = cand_by_key[pkey], master_by_key[pkey]
+        d_sf = cv["star_frame"] - mv["star_frame"]
+        d_gp = (cv["gp"] - mv["gp"]) if (cv["gp"] is not None and mv["gp"] is not None) else None
+        d_sel = (cv["sel"] - mv["sel"]) if (cv["sel"] is not None and mv["sel"] is not None) else None
+        d_hub = (cv["hub"] - mv["hub"]) if (cv["hub"] is not None and mv["hub"] is not None) else None
+        metric = spec["metric"]
+        if metric == "gp":
+            save = d_gp if d_gp is not None else 0
+        elif metric == "visit_gp":
+            save = sum((cand_by_key[sk]["gp"] or 0) for sk in spec["stars"] if sk in cand_by_key) - sum(
+                (master_by_key[sk]["gp"] or 0) for sk in spec["stars"] if sk in master_by_key)
+        elif metric == "hub":
+            save = d_hub if d_hub is not None else 0
+        elif metric == "sel":
+            save = d_sel if d_sel is not None else 0
+        else:
+            save = d_sf
+        same_prefix = metric == "star_frame" or d_sf == save
+        if save >= 0:
+            print(f"      SKIP {spec['id']}: not faster than the JP master (save={save:+d}f on {metric})")
+            continue
+        align_m = "load" if (d_sel and d_sel < 0 and cv.get("load_frame") and mv.get("load_frame")) else "spawn"
+        first_key = spec["stars"][0]
+
+        def span(v, by_key):
+            start = by_key.get(first_key, v)
+            sp = dict(v)
+            if start is not v and start.get("spawn_frame") is not None:
+                sp["spawn_frame"] = start["spawn_frame"]
+                sp["load_frame"] = start.get("load_frame")
+                sp["sel"] = start.get("sel")
+            return sp
+
+        cv_span = span(cv, cand_by_key)
+        mv_span = span(mv, master_by_key)
+        div_vs_master = compute_visit_divergence(
+            cv_span, cand["trace"], mv_span, master["trace"], "Unmerged", "JP Master", align_mode=align_m, same_rom=True)
+        if copy_files:
+            REPLAYS_UNMERGED.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, REPLAYS_UNMERGED / spec["out_name"])
+        primary_key_str = f"{pkey[0]}:{pkey[1]}"
+        base_rec = {
+            "id": spec["id"], "label": spec["label"],
+            "stars": [f"{c}:{m}" for c, m in spec["stars"]],
+            "primary_key": primary_key_str, "primary_index": idx_by_key[primary_key_str],
+            "file": f"obrrt2/unmerged/{spec['out_name']}", "source_name": src.name, "version": "jp",
+            "frames": cand["inputs"], "total_stars": len(cand["visits"]), "save_frames": save, "metric": metric,
+            "same_prefix": same_prefix, "status": spec["status"], "note": spec["note"],
+            "cand_spawn_frame": cv_span["spawn_frame"], "cand_star_frame": cv["star_frame"],
+            "master_spawn_frame": mv_span["spawn_frame"], "master_star_frame": mv["star_frame"],
+            "delta_star_frame": d_sf, "delta_gp": d_gp, "delta_sel": d_sel, "delta_hub": d_hub,
+            "end_rng": cand["end_rng"], "divergence_vs_master": div_vs_master,
+        }
+        for oid, run in others.items():
+            ob = others_by_key[oid]
+            if pkey not in ob:
+                continue
+            div = compute_visit_divergence(
+                cv_span, cand["trace"], span(ob[pkey], ob), run["trace"], "Unmerged", oid, align_mode=align_m,
+                same_rom=(run["rom"] == "jp"))
+            out[oid].append({**base_rec, "divergence_vs_us": div})
+        print(f"      OK {spec['id']:<14} save={save:+d}f ({metric}) | {cand['inputs']}f ({len(cand['visits'])}★)")
+    return out
+
+
+def spec_main(spec_path: Path, force: bool = False) -> int:
+    """Write one pair JSON per `spec["pairs"]` entry (skipping pairs whose `cache_key` is unchanged).
+
+    spec = {
+      "runs":  [{"id", "path", "rom", "short", "title", "file", "sha256", "vi_json"?}],
+      "pairs": [{"id", "left", "right", "out", "cache_key"}],
+      "unmerged": true|false,          # attach UNMERGED_SPECS to pairs whose left run is JP
+      "copy_unmerged": true|false,
+    }
+    """
+    spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
+    runs_meta = {r["id"]: r for r in spec["runs"]}
+    todo = []
+    for p in spec["pairs"]:
+        out = Path(p["out"])
+        if not force and out.exists():
+            try:
+                old = json.loads(out.read_text(encoding="utf-8"))
+                if old.get("cache_key") == p["cache_key"]:
+                    print(f"      cached {out.name} ({p['id']})")
+                    continue
+            except (OSError, ValueError):
+                pass
+        todo.append(p)
+    if not todo:
+        print("All pair delta JSONs are up to date.")
+        return 0
+
+    need = sorted({p["left"] for p in todo} | {p["right"] for p in todo})
+    traces = {}
+    for rid in need:
+        m = runs_meta[rid]
+        print(f"      Replaying {rid} ({m['rom']}) from Frame 0: {m['path']}")
+        tr = replay_full_trace(Path(m["path"]), forced_rom=m["rom"], record_trace=True)
+        if len(tr["visits"]) != 121:
+            raise SystemExit(f"ERROR: {rid}: expected 121 visits (120 stars + Grand Star), got {len(tr['visits'])}")
+        traces[rid] = tr
+        print(f"      {rid}: {tr['inputs']}f, 120★@{tr['visits'][119]['star_frame']}, Grand@{tr['grand_star_frame']}")
+
+    vi_docs = {}
+    for rid in need:
+        vj = runs_meta[rid].get("vi_json")
+        vi_docs[rid] = json.loads(Path(vj).read_text(encoding="utf-8")) if vj and Path(vj).exists() else None
+
+    unmerged_by_left: dict[str, dict] = {}
+    if spec.get("unmerged", True):
+        for jp_id in sorted({p["left"] for p in todo if runs_meta[p["left"]]["rom"] == "jp"}):
+            others = {p["right"]: traces[p["right"]] for p in todo if p["left"] == jp_id}
+            print(f"      Analyzing unmerged JP candidates vs {jp_id} …")
+            unmerged_by_left[jp_id] = analyze_unmerged(traces[jp_id], others, spec.get("copy_unmerged", True))
+
+    for p in todo:
+        lid, rid = p["left"], p["right"]
+        ml, mr = runs_meta[lid], runs_meta[rid]
+        meta = lambda m: {"id": m["id"], "short": m["short"], "title": m["title"], "file": m["file"], "version": m["rom"]}
+        same_rom = ml["rom"] == mr["rom"]
+        unm = unmerged_by_left.get(lid, {}).get(rid, [])
+        payload = build_pair_payload(p["id"], traces[lid], meta(ml), traces[rid], meta(mr), same_rom=same_rom, unmerged_out=unm)
+        payload["cache_key"] = p["cache_key"]
+        payload["generator_version"] = SPEC_GENERATOR_VERSION
+        payload["left_run"]["sha256"] = ml.get("sha256")
+        payload["right_run"]["sha256"] = mr.get("sha256")
+        visits_vi = build_visits_vi(vi_docs[lid], vi_docs[rid], traces[lid]["visits"], traces[rid]["visits"])
+        payload["visits_vi"] = visits_vi
+        lv, rv = vi_docs[lid], vi_docs[rid]
+        payload["vi_summary"] = ({
+            "left_vis": lv["total_vis"], "right_vis": rv["total_vis"], "delta_vis": lv["total_vis"] - rv["total_vis"],
+            "left_lag_vis": lv["total_lag_vis"], "right_lag_vis": rv["total_lag_vis"],
+            "delta_lag_vis": lv["total_lag_vis"] - rv["total_lag_vis"],
+            "delta_sec": round((lv["total_vis"] - rv["total_vis"]) / 60.0, 3),
+            "visits_faster": sum(1 for v in visits_vi if v["d_vis"] < 0),
+            "visits_tied": sum(1 for v in visits_vi if v["d_vis"] == 0),
+            "visits_slower": sum(1 for v in visits_vi if v["d_vis"] > 0),
+        } if lv and rv else None)
+        payload["default_star"] = pick_default_star(payload["stars"])
+        payload["default_vi_visit"] = pick_default_vi_visit(visits_vi)
+        out = Path(p["out"])
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+        s = payload["summary"]
+        vs = payload["vi_summary"] or {}
+        print(f"      Wrote {out.name:<40} ({out.stat().st_size / 1024:6.1f} KB) | {s['total_delta']:+d}f total, "
+              f"Grand {s['grand_star_delta']:+d}f, ΔVIs {vs.get('delta_vis', 0):+d} | default star {payload['default_star']}, "
+              f"visit {payload['default_vi_visit']}")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description="Generate multi-pair star delta JSONs and copy verified replays for sm64-viewer.")
     ap.add_argument("--jp-master", type=Path, default=DEFAULT_JP_MASTER)
@@ -1202,7 +1489,11 @@ def main():
     ap.add_argument("--us-wr", type=Path, default=DEFAULT_US_WR)
     ap.add_argument("--no-copy", action="store_true", help="Skip copying .m64 files into public/replays/")
     ap.add_argument("--no-index", action="store_true", help="Skip updating public/replays/index.json")
+    ap.add_argument("--spec", type=Path, help="manifest-driven mode (venturi_cli.py publish): JSON of runs + pairs to write")
+    ap.add_argument("--force", action="store_true", help="with --spec: regenerate pairs even if their cache_key is unchanged")
     args = ap.parse_args()
+    if args.spec:
+        sys.exit(spec_main(args.spec, force=args.force))
 
     print(f"[1/5] Replaying JP master: {args.jp_master}")
     jp = replay_full_trace(args.jp_master, forced_rom="jp", record_trace=True)

@@ -1,134 +1,323 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
+  buildPresets,
+  buildViClock,
+  decodeLagMap,
+  defaultComparison,
   deltaStateToQuery,
+  effectiveMetric,
+  effectiveSync,
+  fetchRunsManifest,
+  findPair,
   flipDeltaPayload,
+  frameAtVi,
   normalizeRunPair,
   readDeltaState,
-  resolveDeltaDataset,
+  readRunLink,
+  resetManifestCache,
+  resolveRunId,
   resolveStarKeyParam,
+  resolveVisitParam,
+  runForFile,
+  sortVisits,
+  validateManifest,
+  viDelta,
 } from './deltaState.js';
 
-test('readDeltaState returns clean defaults on bare ?delta=1', () => {
-  const s = readDeltaState(new URLSearchParams('delta=1'));
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+// Shape written by `venturi_cli.py publish`: US frames == US VI file (one run, alias), JP likewise.
+const MANIFEST = validateManifest({
+  generated_at: '2026-12-10T00:55:00Z',
+  reference_id: 'ref_a',
+  matrix: { us: { frames: 'us_vi', vi: 'us_vi' }, jp: { frames: 'jp_vi', vi: 'jp_vi' } },
+  aliases: { us_frames: 'us_vi', jp_frames: 'jp_vi', us_wr: 'us_vi', jp_master: 'jp_vi', ref: 'ref_a' },
+  runs: [
+    { id: 'jp_vi', rom: 'jp', short: 'JP Master', file: 'obrrt2/jp.m64', file_mupen64plus: 'obrrt2/jp-mupen64plus.m64', vi_json: 'delta/vi_jp_vi.json' },
+    { id: 'us_vi', rom: 'us', short: 'US WR', file: 'obrrt2/us.m64', file_mupen64plus: 'obrrt2/us-mupen64plus.m64', vi_json: 'delta/vi_us_vi.json' },
+    { id: 'ref_a', rom: 'us', short: 'US Ref', file: 'obrrt2/ref.m64', file_mupen64plus: null, vi_json: 'delta/vi_ref_a.json' },
+  ],
+  pairs: [
+    { id: 'jp_vi-us_vi', left: 'jp_vi', right: 'us_vi', delta_json: 'delta/pair_jp_vi_vs_us_vi.json', default_star: 'BBH:0x01', default_vi_visit: 'V029' },
+    { id: 'jp_vi-ref_a', left: 'jp_vi', right: 'ref_a', delta_json: 'delta/pair_jp_vi_vs_ref_a.json', default_star: 'BBH:0x01', default_vi_visit: 'V036' },
+    { id: 'us_vi-ref_a', left: 'us_vi', right: 'ref_a', delta_json: 'delta/pair_us_vi_vs_ref_a.json', default_star: 'WMotR:0x01', default_vi_visit: 'V029' },
+  ],
+});
+
+// Variant where the US Frames WR and US VI WR are different files.
+const SPLIT = validateManifest({
+  ...MANIFEST,
+  matrix: { us: { frames: 'us_frames', vi: 'us_vi' }, jp: { frames: 'jp_vi', vi: 'jp_vi' } },
+  aliases: { jp_frames: 'jp_vi', us_wr: 'us_frames', jp_master: 'jp_vi' },
+  runs: [...MANIFEST.runs, { id: 'us_frames', rom: 'us', short: 'US Frames WR', file: 'obrrt2/usf.m64' }],
+});
+
+test('validateManifest rejects empty manifests and unknown reference ids', () => {
+  assert.throws(() => validateManifest({ runs: [] }), /no runs/);
+  assert.throws(() => validateManifest({ runs: [{ id: 'a' }], reference_id: 'zzz' }), /reference_id/);
+});
+
+test('fetchRunsManifest loads, validates and caches runs_manifest.json', async () => {
+  resetManifestCache();
+  let calls = 0;
+  const fakeFetch = async (url) => {
+    calls += 1;
+    assert.equal(url, '/base/replays/runs_manifest.json');
+    return { ok: true, json: async () => MANIFEST };
+  };
+  const a = await fetchRunsManifest('/base/', fakeFetch);
+  const b = await fetchRunsManifest('/base/', fakeFetch);
+  assert.equal(a.reference_id, 'ref_a');
+  assert.equal(a, b);
+  assert.equal(calls, 1);
+  resetManifestCache();
+  await assert.rejects(fetchRunsManifest('/base/', async () => ({ ok: false, status: 404 })), /HTTP 404/);
+  resetManifestCache();
+});
+
+test('resolveRunId maps canonical, alias, legacy and ref ids', () => {
+  assert.equal(resolveRunId(MANIFEST, 'us_vi'), 'us_vi');
+  assert.equal(resolveRunId(MANIFEST, 'us_frames'), 'us_vi');
+  assert.equal(resolveRunId(MANIFEST, 'us_wr'), 'us_vi');
+  assert.equal(resolveRunId(MANIFEST, 'jp_master'), 'jp_vi');
+  assert.equal(resolveRunId(MANIFEST, 'ref'), 'ref_a');
+  assert.equal(resolveRunId(MANIFEST, 'nope'), null);
+  // legacy ids fall back to the matrix even without manifest aliases
+  assert.equal(resolveRunId({ ...SPLIT, aliases: {} }, 'us_wr'), 'us_frames');
+  assert.equal(resolveRunId({ ...SPLIT, aliases: {} }, 'jp_master'), 'jp_vi');
+});
+
+test('buildPresets is derived from the 2D matrix, deduplicated, and adds VI-vs-Frames only when distinct', () => {
+  const p = buildPresets(MANIFEST);
+  assert.deepEqual(
+    p.map((x) => [x.label, x.left, x.right, x.metric]),
+    [
+      ['US Frames vs Ref', 'us_vi', 'ref_a', 'frames'],
+      ['US VI vs Ref', 'us_vi', 'ref_a', 'vi'],
+      ['JP Frames vs Ref', 'jp_vi', 'ref_a', 'frames'],
+      ['JP VI vs Ref', 'jp_vi', 'ref_a', 'vi'],
+      ['JP vs US WR', 'jp_vi', 'us_vi', 'frames'],
+    ],
+  );
+  assert.equal(p[0].highlight, true);
+  const s = buildPresets(SPLIT);
+  assert.ok(s.some((x) => x.label === 'US VI vs US Frames' && x.left === 'us_vi' && x.right === 'us_frames' && x.metric === 'vi'));
+  assert.ok(s.some((x) => x.label === 'JP vs US WR' && x.right === 'us_frames'));
+  assert.deepEqual(defaultComparison(MANIFEST), { left: 'us_vi', right: 'ref_a', metric: 'frames' });
+});
+
+test('normalizeRunPair resolves aliases, defaults, and identical sides', () => {
+  assert.deepEqual(normalizeRunPair(MANIFEST, 'us_wr', 'us_7310m_unknown'), { left: 'us_vi', right: 'ref_a' });
+  assert.deepEqual(normalizeRunPair(MANIFEST, '', ''), { left: 'us_vi', right: 'ref_a' });
+  assert.deepEqual(normalizeRunPair(MANIFEST, 'us_vi', 'us_frames'), { left: 'us_vi', right: 'ref_a' });
+  assert.deepEqual(normalizeRunPair(MANIFEST, 'ref_a', 'ref'), { left: 'ref_a', right: 'us_vi' });
+  assert.deepEqual(normalizeRunPair(MANIFEST, 'jp_master', 'us_wr'), { left: 'jp_vi', right: 'us_vi' });
+});
+
+test('findPair returns the precomputed dataset and whether to flip', () => {
+  assert.deepEqual(findPair(MANIFEST, 'us_vi', 'ref_a'), { pair: MANIFEST.pairs[2], file: 'delta/pair_us_vi_vs_ref_a.json', swapped: false });
+  assert.equal(findPair(MANIFEST, 'ref_a', 'us_vi').swapped, true);
+  assert.equal(findPair(MANIFEST, 'us_vi', 'us_frames'), null);
+});
+
+test('runForFile finds the manifest run for canonical and +1f twins', () => {
+  assert.equal(runForFile(MANIFEST, '/sm64-viewer/replays/obrrt2/us.m64').id, 'us_vi');
+  assert.equal(runForFile(MANIFEST, 'obrrt2/jp-mupen64plus.m64').id, 'jp_vi');
+  assert.equal(runForFile(MANIFEST, '/replays/other.m64'), null);
+});
+
+test('readDeltaState: bare ?compare= gives clean defaults and round-trips', () => {
+  const s = readDeltaState(new URLSearchParams('compare='));
   assert.deepEqual(s, {
-    left: 'jp_master',
-    right: 'us_7310m',
+    left: '',
+    right: '',
+    metric: '',
     query: '',
     sortBy: 'index',
     sortDir: 'asc',
+    viSortBy: 'abs',
+    viSortDir: 'desc',
+    changedOnly: false,
     poolOpen: true,
     starKey: '',
+    visitKey: '',
     pair: 'jp-us',
     unmergedId: '',
     speed: 1,
+    sync: '',
   });
-  assert.deepEqual(deltaStateToQuery(s), { delta: '1' });
+  assert.equal(effectiveMetric(s), 'frames');
+  assert.equal(effectiveSync(s), 'frames');
+  assert.deepEqual(deltaStateToQuery(s), { compare: '' });
 });
 
-test('deltaStateToQuery and readDeltaState round-trip all custom options including left/right runs', () => {
+test('?compare=<l>,<r>&metric=vi&visit=&star= round-trips every option', () => {
   const original = {
-    left: 'us_wr',
-    right: 'us_7310m',
-    query: 'RR',
+    left: 'us_vi',
+    right: 'ref_a',
+    metric: 'vi',
+    query: 'DDD',
     sortBy: 'optimised',
     sortDir: 'desc',
+    viSortBy: 'dlag',
+    viSortDir: 'asc',
+    changedOnly: true,
     poolOpen: false,
-    starKey: 'RR:0x01',
+    starKey: 'DDD:0x40',
+    visitKey: 'V029',
     pair: 'unm-jp',
     unmergedId: 'thi100c_s3_v50',
     speed: 2,
+    sync: 'frames',
   };
   const qObj = deltaStateToQuery(original);
   assert.deepEqual(qObj, {
-    delta: '1',
-    left: 'us_wr',
-    right: 'us_7310m',
-    q: 'RR',
+    compare: 'us_vi,ref_a',
+    metric: 'vi',
+    sync: 'frames',
+    q: 'DDD',
     sort: 'optimised',
     dir: 'desc',
+    vsort: 'dlag',
+    vdir: 'asc',
+    vch: '1',
     pool: '0',
-    star: 'RR:0x01',
+    visit: 'V029',
+    star: 'DDD:0x40',
     pair: 'unm-jp',
     unm: 'thi100c_s3_v50',
     spd: '2',
   });
-  const params = new URLSearchParams(qObj);
-  assert.deepEqual(readDeltaState(params), original);
+  assert.deepEqual(readDeltaState(new URLSearchParams(qObj)), original);
+  // metric=vi implies VI-paced sync by default; sync is only written when it differs.
+  const vi = readDeltaState(new URLSearchParams('compare=us_vi,ref_a&metric=vi'));
+  assert.equal(effectiveSync(vi), 'vi');
+  assert.deepEqual(deltaStateToQuery(vi), { compare: 'us_vi,ref_a', metric: 'vi' });
 });
 
-test('readDeltaState supports shorthand pair=us_wr-us_7310m and numeric star=109', () => {
-  const s = readDeltaState(new URLSearchParams('delta=1&pair=us_wr-us_7310m&star=109'));
-  assert.equal(s.left, 'us_wr');
-  assert.equal(s.right, 'us_7310m');
-  assert.equal(s.pair, 'jp-us');
-  assert.equal(s.starKey, '109');
+test('legacy ?delta=1&left=&right= and ?pair=a-b links map onto manifest runs', () => {
+  const a = readDeltaState(new URLSearchParams('delta=1&left=us_wr&right=us_7310m&star=WMotR:0x01'));
+  assert.equal(a.left, 'us_wr');
+  assert.equal(a.starKey, 'WMotR:0x01');
+  assert.deepEqual(normalizeRunPair(MANIFEST, a.left, a.right), { left: 'us_vi', right: 'ref_a' });
+  const b = readDeltaState(new URLSearchParams('delta=1&pair=jp_master-us_wr&star=109'));
+  assert.deepEqual([b.left, b.right, b.pair], ['jp_master', 'us_wr', 'jp-us']);
+  assert.deepEqual(normalizeRunPair(MANIFEST, b.left, b.right), { left: 'jp_vi', right: 'us_vi' });
+  // bare legacy ?delta=1 keeps its old meaning (JP master vs the US reference); bare ?compare= uses the manifest default
+  const c = readDeltaState(new URLSearchParams('delta=1'));
+  assert.deepEqual(normalizeRunPair(MANIFEST, c.left, c.right), { left: 'jp_vi', right: 'ref_a' });
+  const c2 = readDeltaState(new URLSearchParams('compare='));
+  assert.deepEqual(normalizeRunPair(MANIFEST, c2.left, c2.right), { left: 'us_vi', right: 'ref_a' });
+  const bad = readDeltaState(new URLSearchParams('compare=a,b&metric=xxx&sort=bad&dir=sideways&pair=zz&spd=99&sync=nah&vsort=?'));
+  assert.deepEqual([bad.metric, bad.sortBy, bad.sortDir, bad.pair, bad.speed, bad.sync, bad.viSortBy], ['', 'index', 'asc', 'jp-us', 1, '', 'abs']);
+});
 
+test('readRunLink parses ?run=<id>&start=<F>', () => {
+  assert.deepEqual(readRunLink(new URLSearchParams('run=us_vi&start=41500')), { runId: 'us_vi', start: 41500 });
+  assert.equal(readRunLink(new URLSearchParams('m64=x.m64')), null);
+});
+
+test('resolveStarKeyParam and resolveVisitParam accept keys, indices and loose visit ids', () => {
   const stars = [
     { index: 1, key: 'BOB:0x01' },
     { index: 109, key: 'RR:0x01' },
   ];
   assert.equal(resolveStarKeyParam('109', stars), 'RR:0x01');
   assert.equal(resolveStarKeyParam('RR:0x01', stars), 'RR:0x01');
+  assert.equal(resolveStarKeyParam('rr:0X01', stars), 'RR:0x01'); // legacy links used mixed-case course ids
   assert.equal(resolveStarKeyParam('999', stars), '');
+  const visits = [{ idx: 0, visit: 'V000' }, { idx: 29, visit: 'V029' }];
+  assert.equal(resolveVisitParam('V029', visits), 'V029');
+  assert.equal(resolveVisitParam('v29', visits), 'V029');
+  assert.equal(resolveVisitParam('29', visits), 'V029');
+  assert.equal(resolveVisitParam('V031', visits), '');
 });
 
-test('readDeltaState sanitizes unknown enum values and identical left/right safely', () => {
-  const s = readDeltaState(new URLSearchParams('delta=1&left=us_wr&right=us_wr&sort=bad&dir=sideways&pair=xxx&spd=99'));
-  assert.equal(s.left, 'us_wr');
-  assert.equal(s.right, 'us_7310m');
-  assert.equal(s.sortBy, 'index');
-  assert.equal(s.sortDir, 'asc');
-  assert.equal(s.pair, 'jp-us');
-  assert.equal(s.speed, 1);
-
-  assert.deepEqual(normalizeRunPair('us_7310m', 'us_7310m'), { left: 'us_7310m', right: 'us_wr' });
+test('sortVisits sorts by |ΔVIs| by default and filters changed-only / text', () => {
+  const visits = [
+    { idx: 0, visit: 'V000', course: 'VCutM', d_vis: 0, d_lag_vis: 0, star_keys: [] },
+    { idx: 29, visit: 'V029', course: 'DDD', d_vis: -11, d_lag_vis: -11, star_keys: ['DDD:0x40'] },
+    { idx: 98, visit: 'V098', course: 'WMotR', d_vis: -42, d_lag_vis: 0, star_keys: ['WMotR:0x01'] },
+    { idx: 36, visit: 'V036', course: 'HMC', d_vis: 3, d_lag_vis: 3, star_keys: [] },
+  ];
+  assert.deepEqual(sortVisits(visits).map((v) => v.visit), ['V098', 'V029', 'V036', 'V000']);
+  assert.deepEqual(sortVisits(visits, { changedOnly: true, sortBy: 'idx' }).map((v) => v.visit), ['V029', 'V036', 'V098']);
+  assert.deepEqual(sortVisits(visits, { query: 'ddd' }).map((v) => v.visit), ['V029']);
+  assert.deepEqual(sortVisits(visits, { sortBy: 'dvis' }).map((v) => v.visit), ['V098', 'V029', 'V000', 'V036']);
 });
 
-test('resolveDeltaDataset maps all 6 ordered pairs cleanly and flipDeltaPayload is symmetric', () => {
-  assert.deepEqual(resolveDeltaDataset('us_wr', 'us_7310m'), { file: 'delta/star_delta_us_wr_vs_7310m.json', swapped: false });
-  assert.deepEqual(resolveDeltaDataset('us_7310m', 'us_wr'), { file: 'delta/star_delta_us_wr_vs_7310m.json', swapped: true });
-  assert.deepEqual(resolveDeltaDataset('jp_master', 'us_7310m'), { file: 'delta/star_delta.json', swapped: false });
-  assert.deepEqual(resolveDeltaDataset('us_7310m', 'jp_master'), { file: 'delta/star_delta.json', swapped: true });
-  assert.deepEqual(resolveDeltaDataset('jp_master', 'us_wr'), { file: 'delta/star_delta_jp_vs_us_wr.json', swapped: false });
-  assert.deepEqual(resolveDeltaDataset('us_wr', 'jp_master'), { file: 'delta/star_delta_jp_vs_us_wr.json', swapped: true });
-
+test('flipDeltaPayload is symmetric for frame stars AND per-visit VI rows', () => {
   const sample = {
-    left_run: { id: 'us_wr', short: 'New US WR', frames: 128804, version: 'us' },
-    right_run: { id: 'us_7310m', short: 'Old US 7310M', frames: 128808, version: 'us' },
-    summary: { total_delta: -4, gp_delta: -4, version_delta: 0, optimised_delta: -4, stars_faster: 1, stars_slower: 0 },
+    left_run: { id: 'us_vi', short: 'US WR', frames: 1000, version: 'us' },
+    right_run: { id: 'ref_a', short: 'US Ref', frames: 1010, version: 'us' },
+    summary: { total_delta: -10, gp_delta: -10, version_delta: 0, optimised_delta: -10, stars_faster: 1, stars_slower: 0 },
     stars: [
       {
-        index: 109,
-        key: 'RR:0x01',
-        jp: { star_frame: 117500, gp: 496 },
-        us: { star_frame: 117504, gp: 500 },
-        delta: { cumulative: -4, gp: -4, dialog: -4, no_dialog: 0, version: 0, optimised: -4 },
+        index: 7,
+        key: 'X:0x01',
+        jp: { star_frame: 500, gp: 90 },
+        us: { star_frame: 510, gp: 100 },
+        delta: { cumulative: -10, gp: -10, dialog: -2, no_dialog: -8, version: 0, optimised: -10 },
         divergence: {
-          align_a: 117004,
-          align_b: 117004,
-          safe_land_a: 116950,
-          safe_land_b: 116950,
-          len_a: 496,
-          len_b: 500,
+          align_a: 400,
+          align_b: 400,
+          safe_land_a: 350,
+          safe_land_b: 351,
+          len_a: 90,
+          len_b: 100,
           time_stop_a: 0,
-          time_stop_b: 4,
-          events: [{ kind: 'dialog_tax', label: 'Pause menu (-4f)', a_frame: 117230, b_frame: 117230 }],
-          curve: [[226, 0, 0, 1, 1]],
+          time_stop_b: 2,
+          events: [{ kind: 'dialog_tax', label: 'Dialog (-2f)', a_frame: 450, b_frame: 452 }],
+          curve: [[10, 0, 0, 1, 1]],
         },
       },
     ],
+    visits_vi: [
+      { idx: 3, visit: 'V003', course: 'A', course_right: 'B', left: { vis: 100 }, right: { vis: 110 }, d_vis: -10, d_lag_vis: -4, d_frames: -3, d_sec: -0.167 },
+    ],
+    vi_summary: { left_vis: 5000, right_vis: 5010, delta_vis: -10, left_lag_vis: 40, right_lag_vis: 44, delta_lag_vis: -4, delta_sec: -0.167, visits_faster: 1, visits_slower: 0 },
   };
-
   const flipped = flipDeltaPayload(sample);
-  assert.equal(flipped.left_run.id, 'us_7310m');
-  assert.equal(flipped.right_run.id, 'us_wr');
-  assert.equal(flipped.summary.total_delta, 4);
+  assert.equal(flipped.left_run.id, 'ref_a');
+  assert.equal(flipped.summary.total_delta, 10);
   assert.equal(flipped.summary.stars_faster, 0);
-  assert.equal(flipped.summary.stars_slower, 1);
-  assert.equal(flipped.stars[0].delta.gp, 4);
-  assert.equal(flipped.stars[0].divergence.time_stop_a, 4);
-  assert.equal(flipped.stars[0].divergence.time_stop_b, 0);
-  assert.equal(flipped.stars[0].divergence.events[0].label, 'Pause menu (+4f)');
-  assert.deepEqual(flipped.stars[0].divergence.curve[0], [226, 0, 1, 0, 1]);
+  assert.equal(flipped.stars[0].delta.gp, 10);
+  assert.equal(flipped.stars[0].divergence.time_stop_a, 2);
+  assert.equal(flipped.stars[0].divergence.events[0].label, 'Dialog (+2f)');
+  assert.deepEqual(flipped.stars[0].divergence.curve[0], [10, 0, 1, 0, 1]);
+  const v = flipped.visits_vi[0];
+  assert.deepEqual([v.left.vis, v.right.vis, v.d_vis, v.d_lag_vis, v.d_frames, v.course], [110, 100, 10, 4, 3, 'B']);
+  assert.deepEqual([flipped.vi_summary.left_vis, flipped.vi_summary.delta_vis, flipped.vi_summary.visits_slower], [5010, 10, 1]);
+  assert.deepEqual(flipDeltaPayload(flipped).visits_vi[0], sample.visits_vi[0]);
+});
+
+test('VI clock: sparse gap-encoded lag map -> cumulative VIs and frame-at-VI lookup', () => {
+  // frames 3 and 4 cost 3 VIs, frame 10 costs 6 VIs (a lag spike); every other frame costs 2.
+  const lag = decodeLagMap({ lag: { enc: 'gap', default: 2, f: [3, 1, 6], d: [3, 3, 6] } });
+  assert.deepEqual([viDelta(lag, 2), viDelta(lag, 3), viDelta(lag, 4), viDelta(lag, 10)], [2, 3, 3, 6]);
+  const cum = buildViClock(lag, 0, 12);
+  assert.equal(cum[12], 12 * 2 + 1 + 1 + 4);
+  assert.equal(frameAtVi(cum, 0), 0);
+  assert.equal(frameAtVi(cum, 6), 3);
+  assert.equal(frameAtVi(cum, 8), 3); // frame 3 costs 3 VIs: still frame 3 after 8 VIs
+  assert.equal(frameAtVi(cum, 9), 4);
+  assert.equal(frameAtVi(cum, 9999), 12);
+  // a lag-free run pulls ahead of a laggy one at the same real-time VI
+  const flat = buildViClock(decodeLagMap(null), 0, 12);
+  assert.ok(frameAtVi(flat, 20) > frameAtVi(cum, 20));
+  // offsets: a clock built at start=3 sees frame 3's lag first
+  assert.equal(buildViClock(lag, 3, 1)[1], 3);
+});
+
+test('no hardcoded run frame counts, deltas or featured stars remain in src/delta/', () => {
+  const banned = [/-4f/, /128,804f/, /129,266f/, /128804/, /129266/, /'RR:0x01'/, /'BBH:0x01'/, /us_wr'/, /jp_master'/];
+  for (const name of fs.readdirSync(here)) {
+    if (!/\.(jsx?|css)$/.test(name) || name.endsWith('.test.js')) continue;
+    const text = fs.readFileSync(path.join(here, name), 'utf8');
+    for (const re of banned) assert.ok(!re.test(text), `${name} still contains ${re}`);
+  }
 });

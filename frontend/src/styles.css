@@ -807,3 +807,76 @@ button.toggle:focus-visible {
   color: var(--accent);
   text-decoration: underline;
 }
+
+/* ---------- Unified shell: Watch / Compare mode switch (self-contained; delta.css is not loaded here) ---------- */
+.mode-switch {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--panel);
+}
+.mode-switch .seg-btn {
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  padding: 0.32rem 0.75rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.mode-switch .seg-btn:last-child {
+  border-right: 0;
+}
+.mode-switch .seg-btn:hover:not(.active) {
+  color: var(--text);
+}
+.mode-switch .seg-btn.active {
+  background: var(--accent);
+  color: #1a1400;
+  font-weight: 600;
+}
+
+/* ---------- Watch mode: Live 2D matrix (US, JP) × (Input Frames, Real-N64 VIs) ---------- */
+.live-matrix {
+  margin: 0.8rem 0 0.4rem;
+}
+.matrix-ref {
+  margin: 0.2rem 0 0.5rem;
+}
+.matrix-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.matrix-table th,
+.matrix-table td {
+  border: 1px solid var(--border);
+  padding: 0.5rem 0.6rem;
+  text-align: left;
+  vertical-align: top;
+}
+.matrix-table thead th {
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+.matrix-val {
+  font-size: 0.95rem;
+}
+.matrix-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.35rem;
+}
+.matrix-dl {
+  display: inline-flex;
+  gap: 0.5rem;
+}
+.live-matrix .pos-fast {
+  color: #4ade80;
+}
+.live-matrix .pos-slow {
+  color: #f87171;
+}

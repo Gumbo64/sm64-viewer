@@ -8,6 +8,7 @@
     "dev:host": "vite --host",
     "build": "vite build",
     "lint": "eslint .",
+    "test": "node --test src/delta/*.test.js src/lib/*.test.js src/oss/*.test.js src/oss2/*.test.js",
     "preview": "vite preview",
     "test:tas": "SM64_BINDS_FRONTEND=${SM64_BINDS_FRONTEND:-../../sm64-binds/javascript} xvfb-run -a node --test tests/tas.test.js",
     "test:versions": "SM64_BINDS_FRONTEND=${SM64_BINDS_FRONTEND:-../../sm64-binds/javascript} xvfb-run -a node --test tests/versions.test.js",

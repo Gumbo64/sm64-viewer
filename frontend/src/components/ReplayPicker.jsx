@@ -4,6 +4,8 @@ import StarChart from './StarChart';
 import { RomDialog } from './RomGate';
 import { useRoms } from '../lib/romContext';
 import { VERSIONS, VERSION_LABEL, VERSION_NAME } from '../lib/roms';
+import ModeSwitch from './ModeSwitch';
+import { fetchRunsManifest, getRun, resolveRunId, runForFile } from '../delta/deltaState';
 
 /** The stored ROMs (US / JP), with a button to add a missing one. */
 function RomStatus() {
@@ -98,7 +100,7 @@ function formatDay(day) {
  * - `progress`: a campaign progress file in public/replays (tools/seg120/progress_json.py), drawn live as
  *   stars by samples searched with the keys and cap switches marked
  */
-function TimelineEntry({ ex, onUrl }) {
+function TimelineEntry({ ex, onUrl, compareHref }) {
   // The chart's hovered point ([samples, stars, wall time, step, route frame]): the board shows that moment.
   const [upto, setUpto] = useState(null);
   const at = when(ex);
@@ -120,7 +122,11 @@ function TimelineEntry({ ex, onUrl }) {
       {ex.description && <span className="muted small">{ex.description}</span>}
     </>
   );
-  const links = [...(ex.video ? [{ label: 'Watch the video', url: ex.video }] : []), ...(ex.links ?? [])];
+  const links = [
+    ...(ex.video ? [{ label: 'Watch the video', url: ex.video }] : []),
+    ...(compareHref && !(ex.links ?? []).some((l) => l.url === compareHref) ? [{ label: 'Compare vs Ref', url: compareHref }] : []),
+    ...(ex.links ?? []),
+  ];
   return (
     <>
       {time}
@@ -317,9 +323,111 @@ function ResultTable({ table, onUrl, title }) {
   );
 }
 
+const fmtN = (n) => (n == null ? '—' : Number(n).toLocaleString('en-US'));
+const signed = (n, unit) => (n == null ? '—' : `${n > 0 ? '+' : n < 0 ? '−' : '±'}${Math.abs(n).toLocaleString('en-US')}${unit}`);
+
+/** `?compare=` query for a run vs the manifest reference, in a metric. */
+const compareQuery = (manifest, runId, metric = 'frames') =>
+  `?compare=${runId},${manifest.reference_id}${metric === 'vi' ? '&metric=vi' : ''}`;
+
+/** Live 2D matrix (US, JP) × (Input Frames, Real-N64 VIs) from runs_manifest.json. */
+function LiveMatrix({ manifest, onRun }) {
+  const ref = getRun(manifest, manifest.reference_id);
+  const cell = (rom, metric) => getRun(manifest, resolveRunId(manifest, manifest.matrix?.[rom]?.[metric]));
+  const dl = (run) => (
+    <span className="matrix-dl small">
+      {run.file && (
+        <a href={`${BASE}replays/${run.file}`} download={run.file.split('/').pop()} title="Canonical Mupen64-rr / TASVideos .m64">
+          ⬇ .m64
+        </a>
+      )}
+      {run.file_mupen64plus && (
+        <a href={`${BASE}replays/${run.file_mupen64plus}`} download={run.file_mupen64plus.split('/').pop()} title="Mupen64Plus (+1f neutral boot poll) .m64">
+          ⬇ +1f
+        </a>
+      )}
+    </span>
+  );
+  return (
+    <section className="live-matrix" aria-label="Live 120-star matrix" data-testid="live-matrix">
+      <div className="tl-head">
+        <h2>Live 120★ Matrix</h2>
+        <span className="muted small">Generated {manifest.generated_at}</span>
+      </div>
+      {ref && (
+        <p className="small matrix-ref">
+          Reference:{' '}
+          <a href={manifest.reference?.url || '#'} target="_blank" rel="noreferrer">
+            <b>{manifest.reference?.name || ref.short}</b>
+          </a>{' '}
+          · <span className="mono">{fmtN(ref.frames)}f</span> · <span className="mono">{fmtN(ref.vis)} VIs</span>{' '}
+          {ref.file && (
+            <button className="link" onClick={() => onRun(ref)}>
+              ▶ Watch
+            </button>
+          )}
+        </p>
+      )}
+      <table className="matrix-table">
+        <thead>
+          <tr>
+            <th>ROM</th>
+            <th>Input Frames (vs Ref)</th>
+            <th>Real-N64 VIs (vs Ref)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {['us', 'jp'].map((rom) => (
+            <tr key={rom}>
+              <th scope="row">{VERSION_LABEL[rom]}</th>
+              {['frames', 'vi'].map((metric) => {
+                const run = cell(rom, metric);
+                if (!run) return <td key={metric}>—</td>;
+                const val = metric === 'frames' ? `${fmtN(run.frames)}f` : `${fmtN(run.vis)} VIs`;
+                const d = ref ? (metric === 'frames' ? run.frames - ref.frames : run.vis != null && ref.vis != null ? run.vis - ref.vis : null) : null;
+                const unit = metric === 'frames' ? 'f' : ' VIs';
+                return (
+                  <td key={metric} data-testid={`matrix-${rom}-${metric}`}>
+                    <div className="matrix-val mono">
+                      <b>{val}</b>{' '}
+                      <span className={d < 0 ? 'pos-fast' : d > 0 ? 'pos-slow' : 'muted'}>
+                        ({signed(d, unit)}
+                        {metric === 'vi' && d != null ? ` / ${d < 0 ? '−' : d > 0 ? '+' : '±'}${(Math.abs(d) / 60).toFixed(2)}s` : ''})
+                      </span>
+                    </div>
+                    <div className="small muted">{run.short}</div>
+                    <div className="matrix-actions">
+                      <button className="play-btn" onClick={() => onRun(run)} disabled={!run.file} data-testid={`matrix-watch-${rom}-${metric}`}>
+                        ▶ Watch
+                      </button>
+                      <a className="play-btn cell-btn" href={`${BASE}${compareQuery(manifest, run.id, metric)}`} data-testid={`matrix-compare-${rom}-${metric}`}>
+                        ◫ vs Ref
+                      </a>
+                      {dl(run)}
+                    </div>
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
 /** Start screen: open a file, pick a bundled example, or load from a URL. */
-export default function ReplayPicker({ onFile, onUrl, onTree, onOss, onOss2, onGates, onRoutes, onAr, onEvo, onDelta, error }) {
+export default function ReplayPicker({ onFile, onUrl, onTree, onOss, onOss2, onGates, onRoutes, onAr, onEvo, onDelta, onRun, error }) {
   const [examples, setExamples] = useState([]);
+  const [manifest, setManifest] = useState(null);
+  useEffect(() => {
+    fetchRunsManifest(BASE).then(setManifest, () => setManifest(null));
+  }, []);
+  const compareHrefFor = (ex) => {
+    const run = ex.file ? runForFile(manifest, ex.file) : null;
+    if (!run || run.id === manifest.reference_id) return null;
+    return compareQuery(manifest, run.id, run.roles?.includes('frames') ? 'frames' : 'vi');
+  };
   const [url, setUrl] = useState('');
   const [prefs, setPrefs] = useState(loadPrefs);
   const toggle = (k) =>
@@ -348,16 +456,7 @@ export default function ReplayPicker({ onFile, onUrl, onTree, onOss, onOss2, onG
         <div className="tl-head">
           <h1>Load a replay</h1>
           <div className="tl-links">
-          {onDelta && (
-            <button
-              className="primary"
-              onClick={onDelta}
-              title="Live 120-star + Grand Star frame delta (Merged JP vs US 7310M + Unmerged wins), side-by-side dual WASM player, and divergence highlighter"
-              data-testid="open-delta-btn"
-            >
-              ★ Star Delta &amp; Dual ▸
-            </button>
-          )}
+          {onDelta && <ModeSwitch mode="watch" onCompare={onDelta} />}
           {onTree && (
             <button className="toggle" onClick={onTree} title="The Objective-RRT search trees, live">
               Search trees ▸
@@ -411,6 +510,7 @@ export default function ReplayPicker({ onFile, onUrl, onTree, onOss, onOss2, onG
           files (with the 0x400-byte header) are both detected automatically.
         </p>
         <RomStatus />
+        {manifest && onRun && <LiveMatrix manifest={manifest} onRun={onRun} />}
 
         <h2>From a URL</h2>
         <form
@@ -467,7 +567,7 @@ export default function ReplayPicker({ onFile, onUrl, onTree, onOss, onOss2, onG
                           className={`tl-dot${ex.file ? '' : ' tl-dot-result'}${ex.important ? ' tl-dot-important' : ''}`}
                           aria-hidden="true"
                         />
-                        <TimelineEntry ex={ex} onUrl={onUrl} />
+                        <TimelineEntry ex={ex} onUrl={onUrl} compareHref={manifest ? compareHrefFor(ex) : null} />
                       </li>
                     ))}
                   </ol>

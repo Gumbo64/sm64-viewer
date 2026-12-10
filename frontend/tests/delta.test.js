@@ -13,9 +13,15 @@ import { preview } from 'vite';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.join(here, '..');
-const deltaJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'public/delta/star_delta.json'), 'utf8'));
-const jpFramesFmt = Number(deltaJson.jp_master.frames).toLocaleString('en-US');
-const usFramesFmt = Number(deltaJson.us_ref.frames).toLocaleString('en-US');
+// Everything comes from runs_manifest.json (written by `venturi_cli.py publish`); bare ?delta=1 = JP master vs the reference.
+const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'public/replays/runs_manifest.json'), 'utf8'));
+const jpRun = manifest.runs.find((r) => r.id === (manifest.aliases?.jp_master ?? manifest.matrix.jp.vi));
+const refRun = manifest.runs.find((r) => r.id === manifest.reference_id);
+const jpPair = manifest.pairs.find((p) => p.left === jpRun.id && p.right === refRun.id);
+const deltaJson = JSON.parse(fs.readFileSync(path.join(rootDir, 'public', jpPair.delta_json), 'utf8'));
+const jpFramesFmt = Number(jpRun.frames).toLocaleString('en-US');
+const usFramesFmt = Number(refRun.frames).toLocaleString('en-US');
+const jpInputsFmt = Number(jpRun.inputs).toLocaleString('en-US');
 const ROM_US = process.env.SM64_ROM ?? path.join(here, '../../../sm64-binds/baserom.us.z64');
 const ROM_JP = process.env.SM64_ROM_JP ?? path.join(here, '../../../baserom.jp.z64');
 
@@ -492,7 +498,7 @@ test(
       await page.goto(base, { waitUntil: 'networkidle' });
       await page.getByTestId('open-delta-btn').waitFor({ timeout: 30_000 });
       const pickerText = await page.locator('.card.wide').innerText();
-      assert.ok(pickerText.includes(`${jpFramesFmt} frames`), `ReplayPicker should list the ${jpFramesFmt}f live master`);
+      assert.ok(pickerText.includes(`${jpInputsFmt} frames`), `ReplayPicker should list the ${jpInputsFmt}-frame live master`);
 
       assert.deepEqual(errors, [], `Expected zero console/page errors, got:\n${errors.join('\n')}`);
       console.log(

@@ -1,19 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RomDialog } from '../components/RomGate';
+import ModeSwitch from '../components/ModeSwitch';
 import { RomContext } from '../lib/romContext';
 import { VERSION_LABEL, VERSION_NAME, addRom, storedVersions } from '../lib/roms';
 import DualPlayer from './DualPlayer';
+import { LagSparkline, ViVisitBar, ViVisitTable } from './ViCompare';
 import {
-  DEFAULT_LEFT_RUN,
-  DEFAULT_RIGHT_RUN,
   DEFAULT_SORT_DIR,
-  DELTA_PRESETS,
-  DELTA_RUNS,
+  DEFAULT_VI_SORT_DIR,
+  buildPresets,
+  decodeLagMap,
+  effectiveMetric,
+  effectiveSync,
+  fetchRunsManifest,
+  findPair,
+  fmtSec,
+  fmtVis,
   flipDeltaPayload,
+  getRun,
   normalizeRunPair,
-  resolveDeltaDataset,
   resolveStarKeyParam,
+  resolveVisitParam,
   saveDeltaScroll,
+  sortVisits,
   takeDeltaScroll,
 } from './deltaState';
 import './delta.css';
@@ -28,6 +37,13 @@ function fmtTime(frames) {
   return `${mins}:${secs}`;
 }
 
+function fmtViTime(vis) {
+  if (vis == null) return '—';
+  const totalSec = vis / 60;
+  const mins = Math.floor(totalSec / 60);
+  return `${mins}:${(totalSec % 60).toFixed(2).padStart(5, '0')}`;
+}
+
 function fmtSigned(n) {
   if (n == null) return '—';
   return n > 0 ? `+${n}f` : `${n}f`;
@@ -37,6 +53,8 @@ function deltaClass(n) {
   if (n == null || n === 0) return 'pos-tie';
   return n < 0 ? 'pos-fast' : 'pos-slow';
 }
+
+const fmtN = (n) => (n == null ? '—' : Number(n).toLocaleString('en-US'));
 
 function summarizeDivergence(div) {
   if (!div) return [];
@@ -83,71 +101,97 @@ function SortTh({ label, colKey, sortBy, sortDir, onSort, num = false, title }) 
 }
 
 /**
- * Live Star Frame Delta + Multi-Run Pair Comparison + Side-by-Side Dual Player (?delta=1).
+ * Compare mode — Universal Side-by-Side viewer (?compare=<left>,<right>&metric=frames|vi).
  *
- * Compare any 2 of:
- *   - New US 120★ WR (128,804f, -4f)
- *   - Old US 120★ WR 7310M (128,808f)
- *   - JP 120★ Live Master (129,266f)
- * with exact per-star deltas, divergence highlights, and 0-frame lockstep dual WASM playback.
+ * Every run, preset pill, default star and default visit comes from public/replays/runs_manifest.json
+ * (written by `venturi_cli.py publish`). Two metrics:
+ *   - frames: per-star input-frame deltas + dual WASM lockstep playback aligned by input frame;
+ *   - vi:     per-visit deterministic real-N64 VI deltas + VI-paced real-time sync.
  */
 export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo, onBack }) {
-  const initPair = normalizeRunPair(initialState.left || DEFAULT_LEFT_RUN, initialState.right || DEFAULT_RIGHT_RUN);
-  const [leftRunId, setLeftRunId] = useState(initPair.left);
-  const [rightRunId, setRightRunId] = useState(initPair.right);
+  const [manifest, setManifest] = useState(null);
+  const [leftRunId, setLeftRunId] = useState(initialState.left || '');
+  const [rightRunId, setRightRunId] = useState(initialState.right || '');
+  const [metric, setMetric] = useState(effectiveMetric(initialState));
+  const [syncPref, setSyncPref] = useState(initialState.sync || '');
 
   const [data, setData] = useState(null);
+  const [pairMeta, setPairMeta] = useState(null);
   const [loadingPair, setLoadingPair] = useState(false);
   const [error, setError] = useState(null);
   const [stored, setStored] = useState([]);
   const [romRevision, setRomRevision] = useState(0);
   const [askRom, setAskRom] = useState(null);
 
-  // Cache raw fetched JSONs by file path so switching presets or swapping Left <-> Right is instant
   const datasetCacheRef = useRef({});
+  const lagCacheRef = useRef({});
   const restoredScrollRef = useRef(false);
 
-  // Search & column sorting (initialized from URL so ← Delta & Browser Back restore exact selections)
   const [query, setQuery] = useState(initialState.query || '');
   const [sortBy, setSortBy] = useState(initialState.sortBy || 'index');
   const [sortDir, setSortDir] = useState(initialState.sortDir || DEFAULT_SORT_DIR[initialState.sortBy || 'index'] || 'asc');
+  const [viSortBy, setViSortBy] = useState(initialState.viSortBy || 'abs');
+  const [viSortDir, setViSortDir] = useState(initialState.viSortDir || DEFAULT_VI_SORT_DIR[initialState.viSortBy || 'abs']);
+  const [changedOnly, setChangedOnly] = useState(Boolean(initialState.changedOnly));
   const [poolOpen, setPoolOpen] = useState(initialState.poolOpen !== false);
+  const [visitKey, setVisitKey] = useState(initialState.visitKey || '');
 
-  // Active Side-by-Side selection
   const [dualState, setDualState] = useState(() =>
     initialState.starKey
-      ? {
-          starKey: initialState.starKey,
-          pair: initialState.pair || 'jp-us',
-          unmergedId: initialState.unmergedId || null,
-        }
+      ? { starKey: initialState.starKey, pair: initialState.pair || 'jp-us', unmergedId: initialState.unmergedId || null }
       : null,
   );
   const [dualSpeed, setDualSpeed] = useState(initialState.speed || 1);
+  const [lags, setLags] = useState({ left: null, right: null });
   const dualAnchorRef = useRef(null);
+
+  const syncMode = effectiveSync({ metric, sync: syncPref });
+
+  // ---- manifest ----
+  useEffect(() => {
+    fetchRunsManifest(BASE).then(
+      (m) => {
+        setManifest(m);
+        const norm = normalizeRunPair(m, initialState.left, initialState.right);
+        setLeftRunId(norm.left);
+        setRightRunId(norm.right);
+      },
+      (e) => setError(`${e?.message ?? e} — run \`python3 tools/venturi_cli.py publish\` in sm64-AI-binds/venturi.`),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const presets = useMemo(() => buildPresets(manifest), [manifest]);
+  const leftMeta = getRun(manifest, leftRunId);
+  const rightMeta = getRun(manifest, rightRunId);
 
   const currentDeltaState = useMemo(
     () => ({
       left: leftRunId,
       right: rightRunId,
+      metric,
+      sync: syncPref,
       query,
       sortBy,
       sortDir,
+      viSortBy,
+      viSortDir,
+      changedOnly,
       poolOpen,
+      visitKey,
       starKey: dualState?.starKey || '',
       pair: dualState?.pair || 'jp-us',
       unmergedId: dualState?.unmergedId || '',
       speed: dualSpeed,
     }),
-    [leftRunId, rightRunId, query, sortBy, sortDir, poolOpen, dualState, dualSpeed],
+    [leftRunId, rightRunId, metric, syncPref, query, sortBy, sortDir, viSortBy, viSortDir, changedOnly, poolOpen, visitKey, dualState, dualSpeed],
   );
 
-  // Keep URL synced with active options so browser Back and reloads restore them exactly.
   const onStateChangeRef = useRef(onStateChange);
   onStateChangeRef.current = onStateChange;
   useEffect(() => {
-    onStateChangeRef.current?.(currentDeltaState);
-  }, [currentDeltaState]);
+    if (manifest) onStateChangeRef.current?.(currentDeltaState);
+  }, [currentDeltaState, manifest]);
 
   const handleOpenSolo = useCallback(
     (opts) => {
@@ -164,16 +208,13 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
       if (prev.pair === pair && prev.unmergedId === nextUnm) return prev;
       return { ...prev, pair, unmergedId: nextUnm };
     });
-    if (speed != null) {
-      setDualSpeed((prev) => (prev === speed ? prev : speed));
-    }
+    if (speed != null) setDualSpeed((prev) => (prev === speed ? prev : speed));
   }, []);
 
   const handleSort = useCallback(
     (colKey) => {
-      if (sortBy === colKey) {
-        setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-      } else {
+      if (sortBy === colKey) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+      else {
         setSortBy(colKey);
         setSortDir(DEFAULT_SORT_DIR[colKey] || 'asc');
       }
@@ -181,41 +222,34 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
     [sortBy],
   );
 
-  const selectRunPair = useCallback((nextLeft, nextRight) => {
-    const norm = normalizeRunPair(nextLeft, nextRight);
-    setLeftRunId(norm.left);
-    setRightRunId(norm.right);
-    // Reset unmerged-only DualPlayer sub-modes when switching top-level runs
-    setDualState((prev) => (prev ? { ...prev, pair: 'jp-us', unmergedId: null } : null));
-  }, []);
-
-  const handleLeftSelect = useCallback(
-    (newLeft) => {
-      if (newLeft === rightRunId) {
-        selectRunPair(newLeft, leftRunId);
-      } else {
-        selectRunPair(newLeft, rightRunId);
+  const handleViSort = useCallback(
+    (colKey) => {
+      if (viSortBy === colKey) setViSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+      else {
+        setViSortBy(colKey);
+        setViSortDir(DEFAULT_VI_SORT_DIR[colKey] || 'asc');
       }
     },
-    [leftRunId, rightRunId, selectRunPair],
+    [viSortBy],
   );
 
-  const handleRightSelect = useCallback(
-    (newRight) => {
-      if (newRight === leftRunId) {
-        selectRunPair(rightRunId, newRight);
-      } else {
-        selectRunPair(leftRunId, newRight);
-      }
+  const selectRunPair = useCallback(
+    (nextLeft, nextRight, nextMetric) => {
+      if (!manifest) return;
+      const norm = normalizeRunPair(manifest, nextLeft, nextRight);
+      setLeftRunId(norm.left);
+      setRightRunId(norm.right);
+      if (nextMetric) setMetric(nextMetric);
+      setVisitKey('');
+      setDualState((prev) => (prev ? { ...prev, pair: 'jp-us', unmergedId: null } : null));
     },
-    [leftRunId, rightRunId, selectRunPair],
+    [manifest],
   );
 
-  const handleSwapRuns = useCallback(() => {
-    selectRunPair(rightRunId, leftRunId);
-  }, [leftRunId, rightRunId, selectRunPair]);
+  const handleLeftSelect = (v) => (v === rightRunId ? selectRunPair(v, leftRunId) : selectRunPair(v, rightRunId));
+  const handleRightSelect = (v) => (v === leftRunId ? selectRunPair(rightRunId, v) : selectRunPair(leftRunId, v));
+  const handleSwapRuns = () => selectRunPair(rightRunId, leftRunId);
 
-  // Load stored ROM versions without blocking the table behind RomGate.
   useEffect(() => {
     storedVersions().then(setStored, () => setStored([]));
   }, []);
@@ -226,33 +260,39 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
     setRomRevision((r) => r + 1);
     return version;
   }, []);
-
   const romCtxValue = useMemo(() => ({ stored, add: addRomFile }), [stored, addRomFile]);
 
-  // Fetch active pair JSON (with in-memory cache + lossless Left<->Right flip)
+  // ---- pair dataset (cached, lossless Left<->Right flip) ----
   useEffect(() => {
+    if (!manifest || !leftRunId || !rightRunId) return undefined;
     let cancelled = false;
-    const { file, swapped } = resolveDeltaDataset(leftRunId, rightRunId);
+    const found = findPair(manifest, leftRunId, rightRunId);
+    if (!found) {
+      setData(null);
+      setPairMeta(null);
+      setError(`No precomputed delta for ${leftRunId} vs ${rightRunId}. Re-run \`venturi_cli.py publish\`.`);
+      return undefined;
+    }
+    const { file, swapped, pair } = found;
 
     const applyPayload = (rawJson) => {
       if (cancelled) return;
       const viewData = swapped ? flipDeltaPayload(rawJson) : rawJson;
       setData(viewData);
+      setPairMeta(pair);
       setError(null);
       setLoadingPair(false);
       setDualState((prev) => {
         if (!prev?.starKey) return null;
         const resolved = resolveStarKeyParam(prev.starKey, viewData.stars);
         if (!resolved) return null;
-        if (resolved === prev.starKey) return prev;
-        return { ...prev, starKey: resolved };
+        return resolved === prev.starKey ? prev : { ...prev, starKey: resolved };
       });
+      setVisitKey((prev) => resolveVisitParam(prev, viewData.visits_vi) || '');
       if (!restoredScrollRef.current) {
         restoredScrollRef.current = true;
         const savedScroll = takeDeltaScroll();
-        if (savedScroll != null) {
-          requestAnimationFrame(() => window.scrollTo(0, savedScroll));
-        }
+        if (savedScroll != null) requestAnimationFrame(() => window.scrollTo(0, savedScroll));
       }
     };
 
@@ -262,7 +302,6 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
         cancelled = true;
       };
     }
-
     setLoadingPair(true);
     fetch(`${BASE}${file}`)
       .then((r) => {
@@ -279,27 +318,17 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
           setError(String(e?.message ?? e));
         }
       });
-
     return () => {
       cancelled = true;
     };
-  }, [leftRunId, rightRunId]);
+  }, [manifest, leftRunId, rightRunId]);
 
-  const leftRun = data?.left_run || data?.jp_master || null;
-  const rightRun = data?.right_run || data?.us_ref || null;
-  const leftShort = leftRun?.short || (leftRun?.version === 'jp' ? 'JP Master' : 'Left');
-  const rightShort = rightRun?.short || (rightRun?.version === 'us' ? 'US 7310M' : 'Right');
-  const isSameRom = Boolean(data?.same_rom || (leftRun && rightRun && leftRun.version === rightRun.version));
-
-  // Only show the ROM version(s) actually required by the active pair!
-  const requiredVersions = useMemo(() => {
-    const leftMeta = DELTA_RUNS.find((r) => r.id === leftRunId);
-    const rightMeta = DELTA_RUNS.find((r) => r.id === rightRunId);
-    const set = new Set();
-    if (leftMeta?.version) set.add(leftMeta.version);
-    if (rightMeta?.version) set.add(rightMeta.version);
-    return Array.from(set);
-  }, [leftRunId, rightRunId]);
+  const leftRun = data?.left_run || null;
+  const rightRun = data?.right_run || null;
+  const leftShort = leftMeta?.short || leftRun?.short || 'Left';
+  const rightShort = rightMeta?.short || rightRun?.short || 'Right';
+  const isSameRom = Boolean(leftMeta && rightMeta && leftMeta.rom === rightMeta.rom);
+  const requiredVersions = useMemo(() => [...new Set([leftMeta?.rom, rightMeta?.rom].filter(Boolean))], [leftMeta, rightMeta]);
 
   const unmergedById = useMemo(() => {
     const m = {};
@@ -314,92 +343,117 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
   }, [data]);
 
   const openDual = useCallback((starKey, pair = 'jp-us', unmergedId = null) => {
+    if (!starKey) return;
     setDualState({ starKey, pair, unmergedId });
-    requestAnimationFrame(() => {
-      dualAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
+    requestAnimationFrame(() => dualAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }, []);
 
+  // ---- VI lag maps for VI-paced sync (only fetched once the dual player is open) ----
+  const activeDualStar = dualState ? starByKey[dualState.starKey] : null;
+  const needLags = Boolean(activeDualStar || metric === 'vi');
+  useEffect(() => {
+    if (!needLags || !leftMeta || !rightMeta) return undefined;
+    let cancelled = false;
+    const load = (run) => {
+      if (!run?.vi_json) return Promise.resolve(null);
+      if (!lagCacheRef.current[run.vi_json]) {
+        lagCacheRef.current[run.vi_json] = fetch(`${BASE}${run.vi_json}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((doc) => (doc ? decodeLagMap(doc) : null))
+          .catch(() => null);
+      }
+      return lagCacheRef.current[run.vi_json];
+    };
+    Promise.all([load(leftMeta), load(rightMeta)]).then(([l, r]) => {
+      if (!cancelled) setLags({ left: l, right: r });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [needLags, leftMeta, rightMeta]);
+
+  // ---- frames metric ----
   const filteredStars = useMemo(() => {
     if (!data?.stars) return [];
     const q = query.trim().toLowerCase();
     let list = data.stars;
     if (q) {
-      list = list.filter((s) => {
-        const hay = `${s.index} ${s.key} ${s.course} ${s.course_name} ${s.star_label} ${s.delta?.version_note || ''}`.toLowerCase();
-        return hay.includes(q);
-      });
+      list = list.filter((s) =>
+        `${s.index} ${s.key} ${s.course} ${s.course_name} ${s.star_label} ${s.delta?.version_note || ''}`.toLowerCase().includes(q),
+      );
     }
-
     const bestUnmSave = (s) => {
-      const ids = s.unmerged_ids || [];
-      if (!ids.length) return null;
       let best = Infinity;
-      for (const id of ids) {
+      for (const id of s.unmerged_ids || []) {
         const u = unmergedById[id];
         if (u && u.save_frames < best) best = u.save_frames;
       }
       return best === Infinity ? null : best;
     };
-
     const dir = sortDir === 'asc' ? 1 : -1;
+    const keyFns = {
+      index: (s) => s.index,
+      jp: (s) => s.jp.star_frame ?? 0,
+      us: (s) => s.us.star_frame ?? 0,
+      gp: (s) => s.delta.gp ?? 0,
+      no_dialog: (s) => s.delta.no_dialog ?? s.delta.gp ?? 0,
+      version: (s) => s.delta.version ?? 0,
+      optimised: (s) => s.delta.optimised ?? s.delta.gp ?? 0,
+      peak: (s) => s.divergence?.max_pos_dist ?? 0,
+    };
     return [...list].sort((a, b) => {
       let cmp = 0;
-      if (sortBy === 'index') {
-        cmp = a.index - b.index;
-      } else if (sortBy === 'course') {
-        cmp = `${a.course} ${a.star_label}`.localeCompare(`${b.course} ${b.star_label}`);
-      } else if (sortBy === 'jp') {
-        cmp = (a.jp.star_frame ?? 0) - (b.jp.star_frame ?? 0);
-      } else if (sortBy === 'us') {
-        cmp = (a.us.star_frame ?? 0) - (b.us.star_frame ?? 0);
-      } else if (sortBy === 'gp') {
-        cmp = (a.delta.gp ?? 0) - (b.delta.gp ?? 0);
-      } else if (sortBy === 'no_dialog') {
-        cmp = (a.delta.no_dialog ?? a.delta.gp ?? 0) - (b.delta.no_dialog ?? b.delta.gp ?? 0);
-      } else if (sortBy === 'version') {
-        cmp = (a.delta.version ?? 0) - (b.delta.version ?? 0);
-      } else if (sortBy === 'optimised') {
-        cmp = (a.delta.optimised ?? a.delta.gp ?? 0) - (b.delta.optimised ?? b.delta.gp ?? 0);
-      } else if (sortBy === 'peak') {
-        cmp = (a.divergence?.max_pos_dist ?? 0) - (b.divergence?.max_pos_dist ?? 0);
-      } else if (sortBy === 'unmerged') {
+      if (sortBy === 'course') cmp = `${a.course} ${a.star_label}`.localeCompare(`${b.course} ${b.star_label}`);
+      else if (sortBy === 'unmerged') {
         const ua = bestUnmSave(a);
         const ub = bestUnmSave(b);
         if (ua == null && ub == null) return a.index - b.index;
         if (ua == null) return 1;
         if (ub == null) return -1;
         cmp = ua - ub;
-      }
-      if (cmp !== 0) return cmp * dir;
-      return a.index - b.index;
+      } else cmp = (keyFns[sortBy] || keyFns.index)(a) - (keyFns[sortBy] || keyFns.index)(b);
+      return cmp !== 0 ? cmp * dir : a.index - b.index;
     });
   }, [data, query, sortBy, sortDir, unmergedById]);
 
-  const activeDualStar = dualState ? starByKey[dualState.starKey] : null;
-  const featuredDivergingStar = useMemo(() => {
-    if (!data?.stars?.length) return null;
-    if (isSameRom) {
-      return data.stars.find((s) => s.key === 'RR:0x01') || data.stars.find((s) => (s.delta?.gp ?? 0) !== 0) || data.stars[0];
-    }
-    return data.stars.find((s) => s.key === 'BBH:0x01') || data.stars[0];
-  }, [data, isSameRom]);
-
+  const defaultStarKey = data?.default_star || pairMeta?.default_star || data?.stars?.[0]?.key || '';
+  const featuredStar = starByKey[defaultStarKey] || data?.stars?.[0] || null;
   const hasUnmerged = Boolean(data?.unmerged?.length);
+
+  // ---- vi metric ----
+  const visits = useMemo(() => data?.visits_vi || [], [data]);
+  const hasVi = visits.length > 0;
+  const viRows = useMemo(
+    () => sortVisits(visits, { sortBy: viSortBy, sortDir: viSortDir, query, changedOnly }),
+    [visits, viSortBy, viSortDir, query, changedOnly],
+  );
+  const selectedVisitId = visitKey || data?.default_vi_visit || pairMeta?.default_vi_visit || '';
+  const selectedVisit = visits.find((v) => v.visit === selectedVisitId) || null;
+  const selectVisit = useCallback((v) => setVisitKey(v.visit), []);
+  const watchVisit = useCallback(
+    (v) => {
+      setVisitKey(v.visit);
+      if (v.primary_star_key) {
+        setSyncPref('');
+        openDual(v.primary_star_key, 'jp-us', null);
+      }
+    },
+    [openDual],
+  );
+  const vs = data?.vi_summary;
+  const grandDelta = data?.summary?.grand_star_delta;
 
   return (
     <RomContext.Provider value={romCtxValue}>
       <div className="delta-page">
         <header className="delta-topbar">
-          <button className="ghost" onClick={onBack}>
-            ← Replays
-          </button>
+          <ModeSwitch mode="compare" onWatch={onBack} />
           <div className="delta-topbar-title">
-            <h1>Live Star Frame Delta</h1>
+            <h1>Compare</h1>
             <span className="small muted">
-              {leftRun && rightRun
-                ? `${leftShort} vs ${rightShort} · ${isSameRom ? 'Same-ROM Side-by-Side' : 'Version vs Optimised · Side-by-Side'}`
-                : 'Compare any 2 of New US WR, Old US 7310M, and JP Master'}
+              {leftMeta && rightMeta
+                ? `${leftShort} vs ${rightShort} · ${metric === 'vi' ? 'Real-N64 VIs' : 'Input Frames'} · ${isSameRom ? 'Same ROM' : 'Cross-ROM'}`
+                : 'Universal side-by-side: any 2 published runs'}
             </span>
           </div>
           <span className="spacer" />
@@ -410,64 +464,41 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
                   {VERSION_LABEL[v]} ✓
                 </span>
               ) : (
-                <button
-                  key={v}
-                  className="mini-btn"
-                  onClick={() => setAskRom(v)}
-                  title={`Add ${VERSION_NAME[v]} ROM`}
-                >
+                <button key={v} className="mini-btn" onClick={() => setAskRom(v)} title={`Add ${VERSION_NAME[v]} ROM`}>
                   + {VERSION_LABEL[v]} ROM
                 </button>
               ),
             )}
           </div>
-          {leftRun && rightRun && (
+          {leftMeta && rightMeta && (
             <div className="delta-quick-solo">
-              <button
-                className="mini-btn"
-                onClick={() =>
-                  handleOpenSolo({
-                    file: leftRun.file,
-                    version: leftRun.version,
-                    start: 0,
-                    title: leftRun.title,
-                  })
-                }
-                title={`Open ${leftRun.title} solo`}
-              >
-                ▶ {leftShort}
-              </button>
-              <button
-                className="mini-btn"
-                onClick={() =>
-                  handleOpenSolo({
-                    file: rightRun.file,
-                    version: rightRun.version,
-                    start: 0,
-                    title: rightRun.title,
-                  })
-                }
-                title={`Open ${rightRun.title} solo`}
-              >
-                ▶ {rightShort}
-              </button>
+              {[leftMeta, rightMeta].map((r) => (
+                <button
+                  key={r.id}
+                  className="mini-btn"
+                  onClick={() => handleOpenSolo({ file: r.file, version: r.rom, start: 0, title: r.label, runId: r.id })}
+                  title={`Watch ${r.label} solo`}
+                  disabled={!r.file}
+                >
+                  ▶ {r.short}
+                </button>
+              ))}
             </div>
           )}
         </header>
 
         <main className="delta-main">
-          {/* Compare Any 2 Runs Selector Bar */}
           <section className="compare-bar" aria-label="Compare runs" data-testid="compare-runs-bar">
             <div className="compare-presets" role="group" aria-label="Comparison presets">
               <span className="compare-label">Compare:</span>
-              {DELTA_PRESETS.map((p) => {
-                const active = leftRunId === p.left && rightRunId === p.right;
+              {presets.map((p) => {
+                const active = leftRunId === p.left && rightRunId === p.right && metric === p.metric;
                 return (
                   <button
                     key={p.id}
                     type="button"
                     className={`preset-pill${active ? ' active' : ''}${p.highlight ? ' preset-wr' : ''}`}
-                    onClick={() => selectRunPair(p.left, p.right)}
+                    onClick={() => selectRunPair(p.left, p.right, p.metric)}
                     data-testid={`preset-${p.id}`}
                   >
                     {p.label}
@@ -479,45 +510,41 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
             <div className="compare-pickers">
               <label className="compare-select-wrap">
                 <span className="small muted">Left</span>
-                <select
-                  value={leftRunId}
-                  onChange={(e) => handleLeftSelect(e.target.value)}
-                  aria-label="Left comparison run"
-                  data-testid="select-left-run"
-                >
-                  {DELTA_RUNS.map((r) => (
+                <select value={leftRunId} onChange={(e) => handleLeftSelect(e.target.value)} aria-label="Left comparison run" data-testid="select-left-run">
+                  {(manifest?.runs || []).map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.label}
                     </option>
                   ))}
                 </select>
               </label>
-
-              <button
-                type="button"
-                className="mini-btn swap-btn"
-                onClick={handleSwapRuns}
-                title="Swap Left and Right runs"
-                data-testid="swap-runs-btn"
-              >
+              <button type="button" className="mini-btn swap-btn" onClick={handleSwapRuns} title="Swap Left and Right runs" data-testid="swap-runs-btn">
                 ⇄ Swap
               </button>
-
               <label className="compare-select-wrap">
                 <span className="small muted">Right</span>
-                <select
-                  value={rightRunId}
-                  onChange={(e) => handleRightSelect(e.target.value)}
-                  aria-label="Right comparison run"
-                  data-testid="select-right-run"
-                >
-                  {DELTA_RUNS.map((r) => (
+                <select value={rightRunId} onChange={(e) => handleRightSelect(e.target.value)} aria-label="Right comparison run" data-testid="select-right-run">
+                  {(manifest?.runs || []).map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.label}
                     </option>
                   ))}
                 </select>
               </label>
+              <div className="seg-group metric-toggle" role="group" aria-label="Metric">
+                <button className={`seg-btn${metric === 'frames' ? ' active' : ''}`} onClick={() => setMetric('frames')} data-testid="metric-frames-btn">
+                  Input Frames
+                </button>
+                <button
+                  className={`seg-btn${metric === 'vi' ? ' active' : ''}`}
+                  onClick={() => setMetric('vi')}
+                  disabled={data && !hasVi}
+                  title={data && !hasVi ? 'No deterministic VI data for this pair' : 'Deterministic real-N64 VIs per visit'}
+                  data-testid="metric-vi-btn"
+                >
+                  Real-N64 VIs
+                </button>
+              </div>
             </div>
           </section>
 
@@ -525,126 +552,161 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
           {(!data || loadingPair) && !error && (
             <div className="center-screen">
               <div className="spinner" />
-              <p className="muted">Loading star frame delta telemetry…</p>
+              <p className="muted">Loading comparison…</p>
             </div>
           )}
 
-          {data && leftRun && rightRun && (
+          {data && leftRun && rightRun && leftMeta && rightMeta && (
             <>
-              {/* Summary KPI Cards */}
-              <section className="kpi-grid" aria-label="Run summary">
-                <div className="kpi-card">
-                  <div className="kpi-label">
-                    Left · <span className={`ver-pill ver-${leftRun.version}`}>{VERSION_LABEL[leftRun.version]}</span>{' '}
-                    {leftShort}
-                  </div>
-                  <div className="kpi-val mono">
-                    {leftRun.frames.toLocaleString('en-US')}f
-                    <span className="kpi-sub"> ({fmtTime(leftRun.frames)})</span>
-                  </div>
-                  <div className="small muted mono">
-                    120★ @ f{leftRun.star_120_frame.toLocaleString('en-US')} · Grand @ f
-                    {leftRun.grand_star_frame.toLocaleString('en-US')}
-                  </div>
-                </div>
+              {metric === 'frames' ? (
+                <section className="kpi-grid" aria-label="Run summary">
+                  {[
+                    ['Left', leftMeta, leftRun],
+                    ['Right', rightMeta, rightRun],
+                  ].map(([side, meta, run]) => (
+                    <div className="kpi-card" key={side}>
+                      <div className="kpi-label">
+                        {side} · <span className={`ver-pill ver-${meta.rom}`}>{VERSION_LABEL[meta.rom]}</span> {meta.short}
+                      </div>
+                      <div className="kpi-val mono">
+                        {fmtN(meta.frames ?? run.frames)}f<span className="kpi-sub"> ({fmtTime(meta.frames ?? run.frames)})</span>
+                      </div>
+                      <div className="small muted mono">
+                        120★ @ f{fmtN(run.star_120_frame)} · Grand @ f{fmtN(run.grand_star_frame)}
+                        {meta.inputs != null && meta.inputs !== meta.frames ? ` · ${fmtN(meta.inputs)} inputs` : ''}
+                      </div>
+                      {side === 'Right' && (
+                        <div className="small muted mono">
+                          Grand ★ Δ ({leftShort} − {rightShort}):{' '}
+                          <b className={deltaClass(grandDelta)} data-testid="kpi-total-delta">
+                            {fmtSigned(grandDelta)} ({((grandDelta ?? 0) / 30).toFixed(2)}s)
+                          </b>
+                        </div>
+                      )}
+                    </div>
+                  ))}
 
-                <div className="kpi-card">
-                  <div className="kpi-label">
-                    Right · <span className={`ver-pill ver-${rightRun.version}`}>{VERSION_LABEL[rightRun.version]}</span>{' '}
-                    {rightShort}
-                  </div>
-                  <div className="kpi-val mono">
-                    {rightRun.frames.toLocaleString('en-US')}f
-                    <span className="kpi-sub"> ({fmtTime(rightRun.frames)})</span>
-                  </div>
-                  <div className="small muted mono">
-                    Total Δ ({leftShort} − {rightShort}):{' '}
-                    <b className={deltaClass(data.summary.total_delta)} data-testid="kpi-total-delta">
-                      {fmtSigned(data.summary.total_delta)} ({(data.summary.total_delta / 30).toFixed(2)}s)
-                    </b>
-                  </div>
-                </div>
-
-                <div className="kpi-card">
-                  <div className="kpi-label">Delta Breakdown (121 Stars)</div>
-                  <div className="kpi-pills mono">
-                    <span className={deltaClass(data.summary.no_dialog_delta)}>
-                      No-Dlg {fmtSigned(data.summary.no_dialog_delta)}
-                    </span>
-                    <span className={deltaClass(data.summary.version_delta)}>
-                      Ver {fmtSigned(data.summary.version_delta)}
-                    </span>
-                    <span className={deltaClass(data.summary.optimised_delta)}>
-                      Opt {fmtSigned(data.summary.optimised_delta)}
-                    </span>
-                  </div>
-                  <div className="small muted mono">
-                    {isSameRom
-                      ? `Same ROM (${VERSION_LABEL[leftRun.version]} vs ${VERSION_LABEL[rightRun.version]}) · Faster ${data.summary.stars_faster} · Tied ${data.summary.stars_tied} · Slower ${data.summary.stars_slower}`
-                      : `GP ${fmtSigned(data.summary.gp_delta)} · Dialog ${fmtSigned(data.summary.dialog_delta)} · Sel ${fmtSigned(data.summary.sel_pad_total)} · Hub ${fmtSigned(data.summary.hub_delta)}`}
-                  </div>
-                </div>
-
-                {hasUnmerged ? (
-                  <div className="kpi-card kpi-unmerged">
-                    <div className="kpi-label">Unmerged Verified Win Pool</div>
-                    <div className="kpi-val mono pos-fast">
-                      {data.summary.unmerged_raw_save}f
-                      <span className="kpi-sub"> across {data.summary.unmerged_count} wins</span>
-                    </div>
-                    <div className="small muted mono">
-                      Projected if banked: {data.summary.projected_after_unmerged.toLocaleString('en-US')}f (
-                      {fmtSigned(data.summary.projected_after_unmerged - rightRun.frames)} vs {rightShort})
-                    </div>
-                    <div className="kpi-chips">
-                      {data.unmerged.slice(0, 5).map((u) => (
-                        <button
-                          key={u.id}
-                          className="unm-chip mono"
-                          onClick={() => openDual(u.primary_key, 'unm-jp', u.id)}
-                          title={`Compare ${u.label} side-by-side against ${leftShort}`}
-                        >
-                          ⚡ {u.label.split(' (')[0]} {u.save_frames}f
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ) : isSameRom ? (
-                  <div className="kpi-card kpi-unmerged">
-                    <div className="kpi-label">US 120★ WR Save · V89 RR:S1</div>
-                    <div className={`kpi-val mono ${deltaClass(data.summary.total_delta)}`}>
-                      {fmtSigned(data.summary.total_delta)}
-                      <span className="kpi-sub"> pause-skip at f117,230</span>
-                    </div>
-                    <div className="small muted">
-                      Skips the 4f pause-menu camera toggle (cf 0x0→0x4) in Rainbow Ride Star 1; US ROM only needed.
-                    </div>
-                    <div className="kpi-chips">
-                      <button
-                        className="unm-chip mono"
-                        onClick={() => openDual('RR:0x01', 'jp-us', null)}
-                        data-testid="watch-rr-s1-btn"
-                      >
-                        ◫ Watch RR:S1 (-4f Pause Skip)
-                      </button>
-                    </div>
-                  </div>
-                ) : (
                   <div className="kpi-card">
-                    <div className="kpi-label">Star Win Split (121 Stars)</div>
+                    <div className="kpi-label">Delta Breakdown ({data.stars.length} Stars)</div>
                     <div className="kpi-pills mono">
-                      <span className="pos-fast">Faster {data.summary.stars_faster}</span>
-                      <span className="pos-tie">Tied {data.summary.stars_tied}</span>
-                      <span className="pos-slow">Slower {data.summary.stars_slower}</span>
+                      <span className={deltaClass(data.summary.no_dialog_delta)}>No-Dlg {fmtSigned(data.summary.no_dialog_delta)}</span>
+                      <span className={deltaClass(data.summary.version_delta)}>Ver {fmtSigned(data.summary.version_delta)}</span>
+                      <span className={deltaClass(data.summary.optimised_delta)}>Opt {fmtSigned(data.summary.optimised_delta)}</span>
                     </div>
                     <div className="small muted mono">
-                      120★ Δ {fmtSigned(data.summary.star_120_delta)} · Grand ★ Δ {fmtSigned(data.summary.grand_star_delta)}
+                      {isSameRom
+                        ? `Same ROM · Faster ${data.summary.stars_faster} · Tied ${data.summary.stars_tied} · Slower ${data.summary.stars_slower}`
+                        : `GP ${fmtSigned(data.summary.gp_delta)} · Dialog ${fmtSigned(data.summary.dialog_delta)} · Sel ${fmtSigned(data.summary.sel_pad_total)} · Hub ${fmtSigned(data.summary.hub_delta)}`}
                     </div>
                   </div>
-                )}
-              </section>
 
-              {/* Side-by-Side Dual Player Slot */}
+                  {hasUnmerged ? (
+                    <div className="kpi-card kpi-unmerged">
+                      <div className="kpi-label">Unmerged Verified Win Pool</div>
+                      <div className="kpi-val mono pos-fast">
+                        {data.summary.unmerged_raw_save}f<span className="kpi-sub"> across {data.summary.unmerged_count} wins</span>
+                      </div>
+                      <div className="small muted mono">
+                        Projected if banked: {fmtN(data.summary.projected_after_unmerged)}f ({fmtSigned(data.summary.projected_after_unmerged - rightRun.frames)} vs{' '}
+                        {rightShort})
+                      </div>
+                      <div className="kpi-chips">
+                        {data.unmerged.slice(0, 5).map((u) => (
+                          <button key={u.id} className="unm-chip mono" onClick={() => openDual(u.primary_key, 'unm-jp', u.id)} title={`Compare ${u.label} side-by-side against ${leftShort}`}>
+                            ⚡ {u.label.split(' (')[0]} {u.save_frames}f
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : featuredStar ? (
+                    <div className="kpi-card kpi-unmerged">
+                      <div className="kpi-label">
+                        Biggest Star Change · {featuredStar.course} {featuredStar.star_label}
+                      </div>
+                      <div className={`kpi-val mono ${deltaClass(featuredStar.delta.gp)}`}>
+                        {fmtSigned(featuredStar.delta.gp)}
+                        <span className="kpi-sub"> visit gameplay (#{featuredStar.index})</span>
+                      </div>
+                      <div className="small muted">{featuredStar.delta.version_note || `${featuredStar.key} · L${featuredStar.level}A${featuredStar.area}`}</div>
+                      <div className="kpi-chips">
+                        <button className="unm-chip mono" onClick={() => openDual(featuredStar.key, 'jp-us', null)} data-testid="watch-default-star-btn">
+                          ◫ Watch {featuredStar.course} {featuredStar.star_label} side-by-side
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </section>
+              ) : (
+                <section className="kpi-grid" aria-label="Real-N64 VI summary">
+                  {[
+                    ['Left', leftMeta, vs?.left_vis, vs?.left_lag_vis],
+                    ['Right', rightMeta, vs?.right_vis, vs?.right_lag_vis],
+                  ].map(([side, meta, vis, lag]) => (
+                    <div className="kpi-card" key={side}>
+                      <div className="kpi-label">
+                        {side} · <span className={`ver-pill ver-${meta.rom}`}>{VERSION_LABEL[meta.rom]}</span> {meta.short}
+                      </div>
+                      <div className="kpi-val mono">
+                        {fmtN(vis)} VIs<span className="kpi-sub"> ({fmtViTime(vis)})</span>
+                      </div>
+                      <div className="small muted mono">
+                        lag {fmtN(lag)} VIs · {fmtN(meta.frames)}f
+                      </div>
+                    </div>
+                  ))}
+                  <div className="kpi-card">
+                    <div className="kpi-label">ΔVIs ({leftShort} − {rightShort})</div>
+                    <div className={`kpi-val mono ${deltaClass(vs?.delta_vis)}`} data-testid="kpi-total-vi-delta">
+                      {fmtVis(vs?.delta_vis)} VIs<span className="kpi-sub"> ({fmtSec(vs?.delta_vis)})</span>
+                    </div>
+                    <div className="small muted mono">
+                      Δlag {fmtVis(vs?.delta_lag_vis)} VIs · Δframes {fmtSigned(grandDelta)}
+                    </div>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="kpi-label">Visit Win Split ({visits.length} Visits)</div>
+                    <div className="kpi-pills mono">
+                      <span className="pos-fast">Faster {vs?.visits_faster ?? '—'}</span>
+                      <span className="pos-tie">Tied {vs?.visits_tied ?? '—'}</span>
+                      <span className="pos-slow">Slower {vs?.visits_slower ?? '—'}</span>
+                    </div>
+                    <div className="small muted">Deterministic libmupen64plus (RandomizeInterrupt=False, +1f boot, fresh EEPROM).</div>
+                  </div>
+                </section>
+              )}
+
+              {metric === 'vi' && hasVi && (
+                <section className="vi-strip" aria-label="Per-visit VI comparison" data-testid="vi-strip">
+                  <ViVisitBar visits={visits} selected={selectedVisit?.visit} onSelect={selectVisit} leftShort={leftShort} rightShort={rightShort} />
+                  {selectedVisit && (
+                    <div className="vi-visit-card">
+                      <div className="vi-visit-title">
+                        <span className="star-num-badge mono">{selectedVisit.visit}</span>
+                        <b>{selectedVisit.course}</b>
+                        {selectedVisit.star_keys?.length > 0 && <span className="small muted mono">{selectedVisit.star_keys.join(', ')}</span>}
+                        <span className={`delta-chip mono ${deltaClass(selectedVisit.d_vis)}`} data-testid="selected-visit-dvis">
+                          {fmtVis(selectedVisit.d_vis)} VIs ({fmtSec(selectedVisit.d_vis)})
+                        </span>
+                        <span className="small muted mono">
+                          L {fmtN(selectedVisit.left.vis)} ({selectedVisit.left.lag_vis} lag) · R {fmtN(selectedVisit.right.vis)} ({selectedVisit.right.lag_vis} lag) · Δframes{' '}
+                          {fmtSigned(selectedVisit.d_frames)}
+                        </span>
+                        <span className="spacer" />
+                        <button
+                          className="primary"
+                          disabled={!selectedVisit.primary_star_key}
+                          onClick={() => watchVisit(selectedVisit)}
+                          data-testid="watch-visit-btn"
+                        >
+                          ◫ Watch {selectedVisit.visit} side-by-side (VI-paced)
+                        </button>
+                      </div>
+                      <LagSparkline visit={selectedVisit} leftLag={lags.left} rightLag={lags.right} leftShort={leftShort} rightShort={rightShort} />
+                    </div>
+                  )}
+                </section>
+              )}
+
               <div ref={dualAnchorRef}>
                 {activeDualStar ? (
                   <DualPlayer
@@ -655,61 +717,62 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
                     initialSpeed={dualSpeed}
                     storedRoms={stored}
                     romRevision={romRevision}
+                    leftLag={lags.left}
+                    rightLag={lags.right}
+                    syncMode={syncMode}
+                    onSyncModeChange={(m) => setSyncPref(m === metric ? '' : m)}
                     onRequestAddRom={(v) => setAskRom(v)}
                     onOpenSolo={handleOpenSolo}
                     onOptionsChange={handleDualOptionsChange}
                     onClose={() => setDualState(null)}
                   />
-                ) : (
+                ) : metric === 'frames' ? (
                   <div className="dual-launcher-bar">
                     <div>
                       <b>Side-by-Side Dual WASM Player</b>
                       <span className="small muted">
                         {' '}
-                        — Play {leftShort} and {rightShort} simultaneously with 0-frame lockstep &amp; divergence markers
-                        {isSameRom ? ' (US ROM only).' : '.'}
+                        — Play {leftShort} and {rightShort} simultaneously, aligned by input frame or paced by real-N64 VIs.
                       </span>
                     </div>
                     <div className="row tight">
-                      {featuredDivergingStar && (
-                        <button
-                          className="primary"
-                          onClick={() => openDual(featuredDivergingStar.key, 'jp-us', null)}
-                          data-testid="launch-dual-btn"
-                        >
-                          ◫ Launch Side-by-Side ({featuredDivergingStar.course} #{featuredDivergingStar.index})
+                      {featuredStar && (
+                        <button className="primary" onClick={() => openDual(featuredStar.key, 'jp-us', null)} data-testid="launch-dual-btn">
+                          ◫ Launch Side-by-Side ({featuredStar.course} #{featuredStar.index})
                         </button>
                       )}
-                      {data.unmerged[0] && (
-                        <button
-                          onClick={() => openDual(data.unmerged[0].primary_key, 'unm-jp', data.unmerged[0].id)}
-                        >
+                      {data.unmerged?.[0] && (
+                        <button onClick={() => openDual(data.unmerged[0].primary_key, 'unm-jp', data.unmerged[0].id)}>
                           ⚡ Watch {data.unmerged[0].label.split(' (')[0]} ({data.unmerged[0].save_frames}f) vs {leftShort}
                         </button>
                       )}
                     </div>
                   </div>
-                )}
+                ) : null}
               </div>
 
-              {/* Clean Search Bar (column headers handle sorting) */}
-              <section className="delta-toolbar" aria-label="Search stars">
+              <section className="delta-toolbar" aria-label="Search">
                 <input
                   type="search"
                   className="delta-search"
-                  placeholder="Filter course or star (e.g. RR, BBH, BoB, TTC)…"
+                  placeholder={metric === 'vi' ? 'Filter visit, course or star (e.g. V029, DDD, HMC)…' : 'Filter course or star (e.g. RR, BBH, BoB, TTC)…'}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  aria-label="Filter course or star"
+                  aria-label="Filter"
                 />
-                {(sortBy !== 'index' || sortDir !== 'asc') && (
+                {metric === 'vi' && (
+                  <label className="small muted changed-only">
+                    <input type="checkbox" checked={changedOnly} onChange={(e) => setChangedOnly(e.target.checked)} data-testid="vi-changed-only" /> Only changed visits
+                  </label>
+                )}
+                {metric === 'frames' && (sortBy !== 'index' || sortDir !== 'asc') && (
                   <button
                     className="mini-btn"
                     onClick={() => {
                       setSortBy('index');
                       setSortDir('asc');
                     }}
-                    title="Reset table sort back to run order (#1–#121)"
+                    title="Reset table sort back to run order"
                   >
                     ↺ Reset sort
                   </button>
@@ -718,217 +781,191 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
                 <span className="small muted">Click any column header to sort</span>
               </section>
 
-              {/* Full 121-Star Delta Table */}
-              <section className="stars-section" aria-label="Per-star frame delta table">
-                <div className="section-head">
-                  <h2>
-                    All Stars ({filteredStars.length} of {data.stars.length}) — {leftShort} vs {rightShort}
-                  </h2>
-                  <span className="small muted mono">Generated {data.generated_at}</span>
-                </div>
-                <div className="delta-table-wrap">
-                  <table className="delta-table" data-testid="star-delta-table">
-                    <thead>
-                      <tr>
-                        <SortTh label="#" colKey="index" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title="Sort by run order (#1–#121)" />
-                        <SortTh label="Course & Star" colKey="course" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} title="Sort alphabetically by course and star" />
-                        <SortTh label={`${leftShort} Frame`} colKey="jp" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title={`Sort by ${leftShort} star-grab frame`} />
-                        <SortTh label={`${rightShort} Frame`} colKey="us" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title={`Sort by ${rightShort} star-grab frame`} />
-                        <SortTh label="Visit Δ" colKey="gp" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title={`Total gameplay visit delta (${leftShort} − ${rightShort})`} />
-                        <SortTh label="No-Dialog Δ" colKey="no_dialog" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title="Gameplay delta with all dialog / time-stop freeze frames removed" />
-                        <SortTh label="Version Δ" colKey="version" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title="Version-based frame delta (0f for same-ROM comparisons)" />
-                        <SortTh label="Optimised Δ" colKey="optimised" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title="Optimised movement / routing / tech delta (Visit Δ − Version Δ)" />
-                        <SortTh label="Divergence" colKey="peak" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} title="Sort by peak 3D Mario separation" />
-                        {hasUnmerged && (
-                          <SortTh label="Unmerged" colKey="unmerged" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} title="Sort by verified unmerged frame savings" />
-                        )}
-                        <th>Watch</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredStars.map((s) => {
-                        const divTags = summarizeDivergence(s.divergence);
-                        const unmList = (s.unmerged_ids || []).map((id) => unmergedById[id]).filter(Boolean);
-                        const primaryUnm = unmList[0] || null;
-                        const isSelected = dualState?.starKey === s.key;
-                        const noDlg = s.delta.no_dialog ?? s.delta.gp;
-                        const verDelta = s.delta.version ?? 0;
-                        const optDelta = s.delta.optimised ?? s.delta.gp;
-                        const isHot = isSameRom ? optDelta !== 0 : optDelta > 20;
-                        return (
-                          <tr
-                            key={s.key}
-                            data-star-key={s.key}
-                            className={[
-                              isSelected && 'row-selected',
-                              s.is_grand_star && 'row-grand',
-                              isHot && 'row-hot',
-                            ]
-                              .filter(Boolean)
-                              .join(' ')}
-                          >
-                            <td className="num mono muted">
-                              {s.is_grand_star ? '★121' : s.index}
-                            </td>
-                            <td>
-                              <div className="star-cell-main">
-                                <span className="course-tag mono">{s.course}</span>
-                                <b>{s.star_label}</b>
-                              </div>
-                              <div className="small muted mono">
-                                {s.key} · L{s.level}A{s.area}
-                              </div>
-                            </td>
-                            <td className="num mono">
-                              <div>{s.jp.star_frame.toLocaleString('en-US')}</div>
-                              <div className="small muted">
-                                gp {s.jp.gp ?? '—'}
-                                {s.jp.sel ? ` · sel ${s.jp.sel}` : ''}
-                              </div>
-                            </td>
-                            <td className="num mono">
-                              <div>{s.us.star_frame.toLocaleString('en-US')}</div>
-                              <div className="small muted">
-                                gp {s.us.gp ?? '—'}
-                                {s.us.sel ? ` · sel ${s.us.sel}` : ''}
-                              </div>
-                            </td>
-                            <td className="num mono">
-                              <span className={`delta-chip ${deltaClass(s.delta.gp)}`}>
-                                {fmtSigned(s.delta.gp)}
-                              </span>
-                              {s.jp.sel_pad !== 0 && !isSameRom && (
-                                <div className="small pos-warn">sel {fmtSigned(s.jp.sel_pad)}</div>
-                              )}
-                            </td>
-                            <td className="num mono" title={`Visit ${fmtSigned(s.delta.gp)} minus Dialog ${fmtSigned(s.delta.dialog)}`}>
-                              <span className={`delta-chip ${deltaClass(noDlg)}`}>
-                                {fmtSigned(noDlg)}
-                              </span>
-                              {s.delta.dialog !== 0 && (
-                                <div className="small muted">dlg {fmtSigned(s.delta.dialog)}</div>
-                              )}
-                            </td>
-                            <td className="num mono" title={s.delta.version_note || 'No ROM-version delta'}>
-                              <span className={`delta-chip ver-chip ${deltaClass(verDelta)}`}>
-                                {fmtSigned(verDelta)}
-                              </span>
-                            </td>
-                            <td className="num mono" title={`Movement / routing / tech delta (Visit ${fmtSigned(s.delta.gp)} − Version ${fmtSigned(verDelta)})`}>
-                              <span className={`delta-chip ${deltaClass(optDelta)}`}>
-                                {fmtSigned(optDelta)}
-                              </span>
-                            </td>
-                            <td>
-                              <div className="div-tags">
-                                {divTags.length > 0 ? (
-                                  divTags.map((t, i) => (
-                                    <button
-                                      key={i}
-                                      className={`div-tag-btn kind-${t.kind}`}
-                                      onClick={() => openDual(s.key, 'jp-us', null)}
-                                      title={`${t.title} — click to inspect side-by-side`}
-                                    >
-                                      {t.text}
-                                    </button>
-                                  ))
-                                ) : (
-                                  <span className="small muted">Synced</span>
-                                )}
-                              </div>
-                            </td>
-                            {hasUnmerged && (
+              {metric === 'vi' ? (
+                <section className="stars-section" aria-label="Per-visit VI table">
+                  <div className="section-head">
+                    <h2>
+                      All Visits ({viRows.length} of {visits.length}) — {leftShort} vs {rightShort} (Real-N64 VIs)
+                    </h2>
+                    <span className="small muted mono">Generated {data.generated_at}</span>
+                  </div>
+                  <ViVisitTable
+                    rows={viRows}
+                    total={visits.length}
+                    selected={selectedVisit?.visit}
+                    onSelect={selectVisit}
+                    onWatch={watchVisit}
+                    sortBy={viSortBy}
+                    sortDir={viSortDir}
+                    onSort={handleViSort}
+                    leftShort={leftShort}
+                    rightShort={rightShort}
+                  />
+                </section>
+              ) : (
+                <section className="stars-section" aria-label="Per-star frame delta table">
+                  <div className="section-head">
+                    <h2>
+                      All Stars ({filteredStars.length} of {data.stars.length}) — {leftShort} vs {rightShort}
+                    </h2>
+                    <span className="small muted mono">Generated {data.generated_at}</span>
+                  </div>
+                  <div className="delta-table-wrap">
+                    <table className="delta-table" data-testid="star-delta-table">
+                      <thead>
+                        <tr>
+                          <SortTh label="#" colKey="index" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title="Sort by run order" />
+                          <SortTh label="Course & Star" colKey="course" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} title="Sort alphabetically by course and star" />
+                          <SortTh label={`${leftShort} Frame`} colKey="jp" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title={`Sort by ${leftShort} star-grab frame`} />
+                          <SortTh label={`${rightShort} Frame`} colKey="us" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title={`Sort by ${rightShort} star-grab frame`} />
+                          <SortTh label="Visit Δ" colKey="gp" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title={`Total gameplay visit delta (${leftShort} − ${rightShort})`} />
+                          <SortTh label="No-Dialog Δ" colKey="no_dialog" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title="Gameplay delta with all dialog / time-stop freeze frames removed" />
+                          <SortTh label="Version Δ" colKey="version" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title="Version-based frame delta (0f for same-ROM comparisons)" />
+                          <SortTh label="Optimised Δ" colKey="optimised" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title="Optimised movement / routing / tech delta (Visit Δ − Version Δ)" />
+                          <SortTh label="Divergence" colKey="peak" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} title="Sort by peak 3D Mario separation" />
+                          {hasUnmerged && <SortTh label="Unmerged" colKey="unmerged" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} title="Sort by verified unmerged frame savings" />}
+                          <th>Watch</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredStars.map((s) => {
+                          const divTags = summarizeDivergence(s.divergence);
+                          const unmList = (s.unmerged_ids || []).map((id) => unmergedById[id]).filter(Boolean);
+                          const primaryUnm = unmList[0] || null;
+                          const isSelected = dualState ? dualState.starKey === s.key : s.key === defaultStarKey;
+                          const noDlg = s.delta.no_dialog ?? s.delta.gp;
+                          const verDelta = s.delta.version ?? 0;
+                          const optDelta = s.delta.optimised ?? s.delta.gp;
+                          const isHot = isSameRom ? optDelta !== 0 : optDelta > 20;
+                          return (
+                            <tr
+                              key={s.key}
+                              data-star-key={s.key}
+                              className={[isSelected && 'row-selected', s.is_grand_star && 'row-grand', isHot && 'row-hot'].filter(Boolean).join(' ')}
+                            >
+                              <td className="num mono muted">{s.is_grand_star ? '★121' : s.index}</td>
                               <td>
-                                {primaryUnm ? (
-                                  <button
-                                    className="unm-chip mono"
-                                    onClick={() => openDual(s.key, 'unm-jp', primaryUnm.id)}
-                                    title={`${primaryUnm.label}: ${primaryUnm.note}`}
-                                  >
-                                    ⚡ {primaryUnm.save_frames}f
-                                  </button>
-                                ) : (
-                                  <span className="small muted">—</span>
-                                )}
+                                <div className="star-cell-main">
+                                  <span className="course-tag mono">{s.course}</span>
+                                  <b>{s.star_label}</b>
+                                </div>
+                                <div className="small muted mono">
+                                  {s.key} · L{s.level}A{s.area}
+                                </div>
                               </td>
-                            )}
-                            <td>
-                              <div className="action-btns">
-                                <button
-                                  className="mini-btn primary-tint"
-                                  onClick={() => openDual(s.key, 'jp-us', primaryUnm?.id ?? null)}
-                                  title={`Play ${leftShort} vs ${rightShort} side-by-side`}
-                                  data-testid={`dual-btn-${s.key}`}
-                                >
-                                  ◫ Dual
-                                </button>
-                                <button
-                                  className="mini-btn"
-                                  onClick={() =>
-                                    handleOpenSolo({
-                                      file: leftRun.file,
-                                      version: leftRun.version,
-                                      start: s.jp.spawn_frame ?? Math.max(0, s.jp.star_frame - 300),
-                                      land: s.jp.safe_land,
-                                      title: `${leftShort}: ${s.course} ${s.star_label}`,
-                                    })
-                                  }
-                                  title={`Open ${leftShort} individually at this star`}
-                                  data-testid={`solo-jp-${s.key}`}
-                                >
-                                  ▶ L
-                                </button>
-                                <button
-                                  className="mini-btn"
-                                  onClick={() =>
-                                    handleOpenSolo({
-                                      file: rightRun.file,
-                                      version: rightRun.version,
-                                      start: s.us.spawn_frame ?? Math.max(0, s.us.star_frame - 300),
-                                      land: s.us.safe_land,
-                                      title: `${rightShort}: ${s.course} ${s.star_label}`,
-                                    })
-                                  }
-                                  title={`Open ${rightShort} individually at this star`}
-                                  data-testid={`solo-us-${s.key}`}
-                                >
-                                  ▶ R
-                                </button>
-                                {primaryUnm && (
+                              {[s.jp, s.us].map((side, i) => (
+                                <td className="num mono" key={i}>
+                                  <div>{fmtN(side.star_frame)}</div>
+                                  <div className="small muted">
+                                    gp {side.gp ?? '—'}
+                                    {side.sel ? ` · sel ${side.sel}` : ''}
+                                  </div>
+                                </td>
+                              ))}
+                              <td className="num mono">
+                                <span className={`delta-chip ${deltaClass(s.delta.gp)}`}>{fmtSigned(s.delta.gp)}</span>
+                                {s.jp.sel_pad !== 0 && !isSameRom && <div className="small pos-warn">sel {fmtSigned(s.jp.sel_pad)}</div>}
+                              </td>
+                              <td className="num mono" title={`Visit ${fmtSigned(s.delta.gp)} minus Dialog ${fmtSigned(s.delta.dialog)}`}>
+                                <span className={`delta-chip ${deltaClass(noDlg)}`}>{fmtSigned(noDlg)}</span>
+                                {s.delta.dialog !== 0 && <div className="small muted">dlg {fmtSigned(s.delta.dialog)}</div>}
+                              </td>
+                              <td className="num mono" title={s.delta.version_note || 'No ROM-version delta'}>
+                                <span className={`delta-chip ver-chip ${deltaClass(verDelta)}`}>{fmtSigned(verDelta)}</span>
+                              </td>
+                              <td className="num mono" title={`Movement / routing / tech delta (Visit ${fmtSigned(s.delta.gp)} − Version ${fmtSigned(verDelta)})`}>
+                                <span className={`delta-chip ${deltaClass(optDelta)}`}>{fmtSigned(optDelta)}</span>
+                              </td>
+                              <td>
+                                <div className="div-tags">
+                                  {divTags.length > 0 ? (
+                                    divTags.map((t, i) => (
+                                      <button key={i} className={`div-tag-btn kind-${t.kind}`} onClick={() => openDual(s.key, 'jp-us', null)} title={`${t.title} — click to inspect side-by-side`}>
+                                        {t.text}
+                                      </button>
+                                    ))
+                                  ) : (
+                                    <span className="small muted">Synced</span>
+                                  )}
+                                </div>
+                              </td>
+                              {hasUnmerged && (
+                                <td>
+                                  {primaryUnm ? (
+                                    <button className="unm-chip mono" onClick={() => openDual(s.key, 'unm-jp', primaryUnm.id)} title={`${primaryUnm.label}: ${primaryUnm.note}`}>
+                                      ⚡ {primaryUnm.save_frames}f
+                                    </button>
+                                  ) : (
+                                    <span className="small muted">—</span>
+                                  )}
+                                </td>
+                              )}
+                              <td>
+                                <div className="action-btns">
                                   <button
-                                    className="mini-btn unm-tint"
-                                    onClick={() =>
-                                      handleOpenSolo({
-                                        file: primaryUnm.file,
-                                        version: 'jp',
-                                        start: primaryUnm.cand_spawn_frame ?? 0,
-                                        land: primaryUnm.divergence_vs_master?.safe_land_a,
-                                        title: `Unmerged: ${primaryUnm.label}`,
-                                      })
-                                    }
-                                    title="Open this unmerged candidate individually"
-                                    data-testid={`solo-unm-${s.key}`}
+                                    className="mini-btn primary-tint"
+                                    onClick={() => openDual(s.key, 'jp-us', primaryUnm?.id ?? null)}
+                                    title={`Play ${leftShort} vs ${rightShort} side-by-side`}
+                                    data-testid={`dual-btn-${s.key}`}
                                   >
-                                    ▶ Unm
+                                    ◫ Dual
                                   </button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
+                                  {[
+                                    ['L', leftMeta, s.jp, 'solo-jp'],
+                                    ['R', rightMeta, s.us, 'solo-us'],
+                                  ].map(([lab, meta, side, tid]) => (
+                                    <button
+                                      key={lab}
+                                      className="mini-btn"
+                                      onClick={() =>
+                                        handleOpenSolo({
+                                          file: meta.file,
+                                          version: meta.rom,
+                                          start: side.spawn_frame ?? Math.max(0, side.star_frame - 300),
+                                          land: side.safe_land,
+                                          title: `${meta.short}: ${s.course} ${s.star_label}`,
+                                        })
+                                      }
+                                      title={`Open ${meta.short} individually at this star`}
+                                      data-testid={`${tid}-${s.key}`}
+                                    >
+                                      ▶ {lab}
+                                    </button>
+                                  ))}
+                                  {primaryUnm && (
+                                    <button
+                                      className="mini-btn unm-tint"
+                                      onClick={() =>
+                                        handleOpenSolo({
+                                          file: primaryUnm.file,
+                                          version: 'jp',
+                                          start: primaryUnm.cand_spawn_frame ?? 0,
+                                          land: primaryUnm.divergence_vs_master?.safe_land_a,
+                                          title: `Unmerged: ${primaryUnm.label}`,
+                                        })
+                                      }
+                                      title="Open this unmerged candidate individually"
+                                      data-testid={`solo-unm-${s.key}`}
+                                    >
+                                      ▶ Unm
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
 
-              {/* Dedicated Unmerged Bankable Pool Table (underneath the normal 121-star table) */}
-              {hasUnmerged && (
+              {metric === 'frames' && hasUnmerged && (
                 <section className="unmerged-section" aria-label="Unmerged verified wins">
                   <div className="section-head">
                     <h2>
-                      ⚡ Unmerged Verified Wins ({data.unmerged.length} Frame-0 verified ·{' '}
-                      <span className="pos-fast mono">{data.summary.unmerged_raw_save}f</span> pool)
+                      ⚡ Unmerged Verified Wins ({data.unmerged.length} Frame-0 verified · <span className="pos-fast mono">{data.summary.unmerged_raw_save}f</span> pool)
                     </h2>
                     <button className="ghost small" onClick={() => setPoolOpen((o) => !o)}>
                       {poolOpen ? '▾ Hide pool table' : '▸ Show pool table'}
@@ -952,7 +989,7 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
                               <td>
                                 <b>{u.label}</b>
                                 <div className="small muted mono">
-                                  {u.frames.toLocaleString('en-US')}f ({u.total_stars}★) · rng {u.end_rng}
+                                  {fmtN(u.frames)}f ({u.total_stars}★) · rng {u.end_rng}
                                 </div>
                               </td>
                               <td className="mono small">{u.stars.join(', ')}</td>
@@ -966,19 +1003,11 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
                               </td>
                               <td>
                                 <div className="action-btns">
-                                  <button
-                                    className="mini-btn primary-tint"
-                                    onClick={() => openDual(u.primary_key, 'unm-jp', u.id)}
-                                    title={`Watch Unmerged vs ${leftShort} side-by-side`}
-                                  >
-                                    ◫ vs JP
+                                  <button className="mini-btn primary-tint" onClick={() => openDual(u.primary_key, 'unm-jp', u.id)} title={`Watch Unmerged vs ${leftShort} side-by-side`}>
+                                    ◫ vs {leftShort}
                                   </button>
-                                  <button
-                                    className="mini-btn"
-                                    onClick={() => openDual(u.primary_key, 'unm-us', u.id)}
-                                    title={`Watch Unmerged vs ${rightShort} side-by-side`}
-                                  >
-                                    ◫ vs US
+                                  <button className="mini-btn" onClick={() => openDual(u.primary_key, 'unm-us', u.id)} title={`Watch Unmerged vs ${rightShort} side-by-side`}>
+                                    ◫ vs {rightShort}
                                   </button>
                                   <button
                                     className="mini-btn"
@@ -1009,13 +1038,7 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
           )}
         </main>
 
-        {askRom && (
-          <RomDialog
-            version={askRom}
-            onCancel={() => setAskRom(null)}
-            onDone={() => setAskRom(null)}
-          />
-        )}
+        {askRom && <RomDialog version={askRom} onCancel={() => setAskRom(null)} onDone={() => setAskRom(null)} />}
       </div>
     </RomContext.Provider>
   );
