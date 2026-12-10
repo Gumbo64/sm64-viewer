@@ -1,8 +1,36 @@
 [
  {
+  "date": "2026-12-10T01:52:57Z",
+  "title": "US 120-star Frames WR: 128,783f / 267,222 VIs (-25f, -33 VIs vs 7310M) [2026-12-10 01:52 UTC]",
+  "description": "Published 2026-12-10 01:52 UTC by `venturi_cli.py publish`. US 120★ Frames WR (128,783f · 267,222 VIs): Grand Star first_hit @f128,782 (-25f vs TASVideos 7310M), 120th star @f127,494, 267,222 deterministic real-N64 VIs (lag_vis=9,656, -33 VIs vs 7310M's 267,255). Frame-0 verified, zero RAM edits (rng=0xe553, SaveFlags=0x1f00018f, cf&4=no). Plays on the US ROM.",
+  "file": "obrrt2/us-120star-wr-2026-12-10-128783-vi267222.m64",
+  "start": 0,
+  "important": true,
+  "links": [
+   {
+    "label": "Compare side-by-side vs 7310M (Input Frames)",
+    "url": "?compare=us_frames,us_7310m&metric=frames"
+   },
+   {
+    "label": "Compare side-by-side vs 7310M (VI Estimate)",
+    "url": "?compare=us_frames,us_7310m&metric=vi"
+   },
+   {
+    "label": "Download .m64 (Mupen64-rr)",
+    "url": "replays/obrrt2/us-120star-wr-2026-12-10-128783-vi267222.m64",
+    "download": "us-120star-wr-2026-12-10-128783-vi267222.m64"
+   },
+   {
+    "label": "Download .m64 (Mupen64Plus +1f)",
+    "url": "replays/obrrt2/us-120star-wr-2026-12-10-128783-vi267222-mupen64plus.m64",
+    "download": "us-120star-wr-2026-12-10-128783-vi267222-mupen64plus.m64"
+   }
+  ]
+ },
+ {
   "date": "2026-12-10T00:45:00Z",
   "title": "US 120-star WR (-21f, -66 VIs / >1.1s real-time vs 7310M): 128,787f / 267,189 VIs [2026-12-10 00:45 UTC]",
-  "description": "Published 2026-12-10 00:45 UTC. Console/VI-Safe (cf=0x4 preserved) US 120-star World Record: 128,787 inputs (-21f vs TASVideos 7310M's 128,808) and 267,189 deterministic real-N64 VIs (lag_vis=9,615 \u2014 -24 VIs below our prior 128,787f 267,213 VIs and -66 VIs / >1.1 full seconds faster than 7310M's 267,255 VIs on deterministic libmupen64plus RandomizeInterrupt=False, blank EEPROM). Stacks 5 bit-exact camera-only CPU-lag cuts on top of V98 WMotR (-21f) with zero path/RNG/GT drift: V029 DDD +C_UP @f41,554 (-3 VIs) & +C_UP @f41,691 (-8 VIs), V031 DDD +R @f45,243 (-7 VIs), V033 DDD +C_DOWN @f48,329 (-5 VIs), and V036 HMC +R @f54,353 (-1 VI). Frame-0 verified in sm64-binds WASM & real N64 libmupen64plus (120/120 stars, 15/15 0x7f, Grand Star first_hit @f128,786, pos=[0,307,0], rng=0xe553, SaveFlags=0x1f00018f, zero RAM edits). Credits: TASVideos 7310M authors + July 2026 WMotR IL authors (sm64expert, DyllonStej, Alexpalix1, Crackhex, MKDasher). Plays on the US ROM.",
+  "description": "Published 2026-12-10 00:45 UTC. Console/VI-Safe (cf=0x4 preserved) US 120-star World Record: 128,787 inputs (-21f vs TASVideos 7310M's 128,808) and 267,189 deterministic real-N64 VIs (lag_vis=9,615 — -24 VIs below our prior 128,787f 267,213 VIs and -66 VIs / >1.1 full seconds faster than 7310M's 267,255 VIs on deterministic libmupen64plus RandomizeInterrupt=False, blank EEPROM). Stacks 5 bit-exact camera-only CPU-lag cuts on top of V98 WMotR (-21f) with zero path/RNG/GT drift: V029 DDD +C_UP @f41,554 (-3 VIs) & +C_UP @f41,691 (-8 VIs), V031 DDD +R @f45,243 (-7 VIs), V033 DDD +C_DOWN @f48,329 (-5 VIs), and V036 HMC +R @f54,353 (-1 VI). Frame-0 verified in sm64-binds WASM & real N64 libmupen64plus (120/120 stars, 15/15 0x7f, Grand Star first_hit @f128,786, pos=[0,307,0], rng=0xe553, SaveFlags=0x1f00018f, zero RAM edits). Credits: TASVideos 7310M authors + July 2026 WMotR IL authors (sm64expert, DyllonStej, Alexpalix1, Crackhex, MKDasher). Plays on the US ROM.",
   "file": "obrrt2/us-120star-wr-2026-12-10-128787-vi267189.m64",
   "start": 0,
   "important": true,
@@ -10,7 +38,7 @@
    {
     "from": 1,
     "to": 38750,
-    "label": "7310M Reference Prefix (V000\u2013V028)",
+    "label": "7310M Reference Prefix (V000–V028)",
     "note": "Identical to TASVideos 7310M through BBH.",
     "color": "#8b93a7"
    },
@@ -24,14 +52,14 @@
    {
     "from": 124582,
     "to": 125787,
-    "label": "V98 WMotR \u2014 -21f Wing Mario over the Rainbow",
+    "label": "V98 WMotR — -21f Wing Mario over the Rainbow",
     "note": "1,089f vs 7310M's 1,110f (-21f exact, -42 VIs). Credits: sm64expert, DyllonStej, Alexpalix1, Crackhex, MKDasher.",
     "color": "#22c55e"
    },
    {
     "from": 125788,
     "to": 128787,
-    "label": "V99 BitS & Bowser 3 \u2014 120\u2605 (f127,498) & Grand Star (f128,786)",
+    "label": "V99 BitS & Bowser 3 — 120★ (f127,498) & Grand Star (f128,786)",
     "note": "267,189 deterministic VIs (-66 VIs vs 7310M 267,255). Verified bit-exact in WASM & real N64 libmupen64plus.",
     "color": "#f43f5e"
    }
@@ -82,7 +110,7 @@
  {
   "date": "2026-12-09T09:27:00Z",
   "title": "US 120-star World Record (-21f vs 7310M): 128,787 frames (71:32.9), Grand Star [2026-12-09 09:27 UTC]",
-  "description": "Published 2026-12-09 09:27 UTC. US-ROM 120-star World Record: 128,787 inputs (-21f vs TASVideos 7310M's 128,808, -17f vs prior 128,804), Frame-0 verified in sm64-binds WASM AND bit-exact on real N64 libmupen64plus (L34A1 JUMBO_STAR_CUTSCENE 0x1909 at f128,786, pos=[0, 307, 0], 120/120 stars, 15/15 main courses 0x7f, rng=0xe553, SaveFlags=0x1f00018f, zero RAM edits). How it saves -21f: directly integrates the 2026 Wing Mario over the Rainbow (-21f, 1,089f in-level vs 7310M's 1,110f; inputs extracted from wmotr_1091.mp4 HUD) at V98 WMotR (f124,582\u2013f125,787, Star #119 at f125,671, L6A2 at f125,787), then freewheels verbatim through RNG/GT-invariant V99 BitS + Bowser 3 (120th star at f127,498, Grand Star at f128,786). Attribution & disclosure: credits TASVideos 7310M authors and the July 2026 WMotR IL authors (sm64expert, DyllonStej, Alexpalix1, Crackhex, MKDasher); this US run reuses 7310M inputs outside V98 WMotR (f124,582..f125,787). Plays on the US ROM.",
+  "description": "Published 2026-12-09 09:27 UTC. US-ROM 120-star World Record: 128,787 inputs (-21f vs TASVideos 7310M's 128,808, -17f vs prior 128,804), Frame-0 verified in sm64-binds WASM AND bit-exact on real N64 libmupen64plus (L34A1 JUMBO_STAR_CUTSCENE 0x1909 at f128,786, pos=[0, 307, 0], 120/120 stars, 15/15 main courses 0x7f, rng=0xe553, SaveFlags=0x1f00018f, zero RAM edits). How it saves -21f: directly integrates the 2026 Wing Mario over the Rainbow (-21f, 1,089f in-level vs 7310M's 1,110f; inputs extracted from wmotr_1091.mp4 HUD) at V98 WMotR (f124,582–f125,787, Star #119 at f125,671, L6A2 at f125,787), then freewheels verbatim through RNG/GT-invariant V99 BitS + Bowser 3 (120th star at f127,498, Grand Star at f128,786). Attribution & disclosure: credits TASVideos 7310M authors and the July 2026 WMotR IL authors (sm64expert, DyllonStej, Alexpalix1, Crackhex, MKDasher); this US run reuses 7310M inputs outside V98 WMotR (f124,582..f125,787). Plays on the US ROM.",
   "file": "obrrt2/us-120star-wr-2026-12-09-128787.m64",
   "start": 0,
   "important": true,
@@ -90,28 +118,28 @@
    {
     "from": 1,
     "to": 124581,
-    "label": "7310M Reference Prefix (Stars #1\u2013#118)",
+    "label": "7310M Reference Prefix (Stars #1–#118)",
     "note": "Reuses TASVideos 7310M US reference inputs identically through Castle Upstairs (L6A2) before V98 WMotR (credit: TASVideos 7310M authors).",
     "color": "#8b93a7"
    },
    {
     "from": 124582,
     "to": 125787,
-    "label": "V98 WMotR \u2014 -21f Wing Mario over the Rainbow (f124,582\u2013f125,787)",
+    "label": "V98 WMotR — -21f Wing Mario over the Rainbow (f124,582–f125,787)",
     "note": "Replaces 7310M's WMotR (1,110f in-level) with the 1,089f (-21f) route (Star #119 at f125,671, L6A2 arrival at f125,787 vs 7310M f125,808). Credits: sm64expert, DyllonStej, Alexpalix1, Crackhex, MKDasher.",
     "color": "#22c55e"
    },
    {
     "from": 125788,
     "to": 127678,
-    "label": "V99 BitS \u2014 120th Star at f127,498 (-21f)",
+    "label": "V99 BitS — 120th Star at f127,498 (-21f)",
     "note": "Enters BitS at f126,211 and collects Star #120 (BitS Red Coins) at f127,498 (-21f vs 7310M).",
     "color": "#f59e0b"
    },
    {
     "from": 127679,
     "to": 128787,
-    "label": "Bowser 3 \u2014 Grand Star WR at f128,786 (-21f)",
+    "label": "Bowser 3 — Grand Star WR at f128,786 (-21f)",
     "note": "JUMBO_STAR_CUTSCENE (0x1909) at f128,786 (-21f), 128,787 total inputs. Verified bit-exact in sm64-binds WASM & real N64 libmupen64plus (120/120 stars, 15/15 0x7f, pos=[0,307,0], rng=0xe553, SaveFlags=0x1f00018f).",
     "color": "#f43f5e"
    }
@@ -156,42 +184,42 @@
    {
     "from": 1,
     "to": 117147,
-    "label": "7310M Reference Prefix (Stars #1\u2013#108)",
+    "label": "7310M Reference Prefix (Stars #1–#108)",
     "note": "Reuses TASVideos 7310M US reference inputs identically through f117,230 (credit: TASVideos 7310M authors).",
     "color": "#8b93a7"
    },
    {
     "from": 117148,
     "to": 117732,
-    "label": "V89 RR:S1 \u2014 -4f Pause-Menu Camera-Toggle Skip (f117,231)",
+    "label": "V89 RR:S1 — -4f Pause-Menu Camera-Toggle Skip (f117,231)",
     "note": "First divergence at f117,231: skips 7310M's 4-frame pause-menu camera toggle (cameraSelectionFlags 0x0 -> 0x4), saving -4f while keeping cf=0x0. Star #109 (RR:S1) collected at f117,617 (-4f).",
     "color": "#22c55e"
    },
    {
     "from": 117733,
     "to": 120301,
-    "label": "V90\u2013V92 RR S3/S5 & TTC S3 (-4f, cf=0x0)",
+    "label": "V90–V92 RR S3/S5 & TTC S3 (-4f, cf=0x0)",
     "note": "RR S3 (#110 f118,607), RR S5 (#111 f119,284), and TTC S3 (#112 f119,919) preserve the -4f lead under cf=0x0.",
     "color": "#38bdf8"
    },
    {
     "from": 120302,
     "to": 125804,
-    "label": "V93\u2013V98 TTC & WMotR \u2014 cf=0x0 Lockstep Recovery",
-    "note": "Downstream cf=0x0 lockstep closure across V93 TTC:100c+S6 (#113\u2013#114 f121,543/121,660), TTC S4/S1/S2/S5 (#115\u2013#118), and V98 WMotR (#119 f125,688).",
+    "label": "V93–V98 TTC & WMotR — cf=0x0 Lockstep Recovery",
+    "note": "Downstream cf=0x0 lockstep closure across V93 TTC:100c+S6 (#113–#114 f121,543/121,660), TTC S4/S1/S2/S5 (#115–#118), and V98 WMotR (#119 f125,688).",
     "color": "#06b6d4"
    },
    {
     "from": 126228,
     "to": 127695,
-    "label": "V99 BitS \u2014 120th Star at f127,515 (-4f)",
+    "label": "V99 BitS — 120th Star at f127,515 (-4f)",
     "note": "Exact cf=0x0 lockstep (0.000u error past every R-button camera press in BitS), collecting Star #120 (BitS Red Coins) at f127,515 (-4f vs 7310M).",
     "color": "#f59e0b"
    },
    {
     "from": 127696,
     "to": 128804,
-    "label": "Bowser 3 \u2014 Grand Star WR at f128,803 (-4f)",
+    "label": "Bowser 3 — Grand Star WR at f128,803 (-4f)",
     "note": "JUMBO_STAR_CUTSCENE (0x1909) at f128,803 (-4f), 128,804 total inputs. Verified bit-exact in sm64-binds WASM & real N64 libmupen64plus (120/120 stars, 15/15 0x7f, pos=[0,307,0], rng=0x26bb, SaveFlags=0x1f00018f).",
     "color": "#f43f5e"
    }
@@ -2820,7 +2848,7 @@
       "1,634 / 954",
       "2,391 / 1,182",
       "Castle Grounds",
-      "\u2013"
+      "–"
      ],
      "file": "bench-pink-s2.m64",
      "start": 1680,
@@ -2845,7 +2873,7 @@
       "1,705 / 971",
       "2,418 / 1,197",
       "Castle Grounds",
-      "\u2013"
+      "–"
      ],
      "file": "bench-brown-stick-s1.m64",
      "start": 1680,
@@ -3009,7 +3037,7 @@
    {
     "from": 39480,
     "label": "Painting search",
-    "note": "bob_coins starts here: GA (512 \u00d7 150 frames) scored on reaching BoB, closeness to the painting and new 200-unit voxels.",
+    "note": "bob_coins starts here: GA (512 × 150 frames) scored on reaching BoB, closeness to the painting and new 200-unit voxels.",
     "color": "#60a5fa"
    },
    {
@@ -3021,7 +3049,7 @@
    {
     "from": 39762,
     "label": "Coin search",
-    "note": "Curiosity GA (128 \u00d7 600 frames, 1-frame commit): 30 per coin + novelty, -5000 for a death. 42 coins.",
+    "note": "Curiosity GA (128 × 600 frames, 1-frame commit): 30 per coin + novelty, -5000 for a death. 42 coins.",
     "color": "#22d3ee"
    }
   ]
@@ -3042,7 +3070,7 @@
    {
     "from": 1690,
     "label": "Route search to BoB",
-    "note": "GA (512 \u00d7 150 frames) through five waypoints: grounds centre line, top of the slope past the bridge, castle door, BoB room, painting.",
+    "note": "GA (512 × 150 frames) through five waypoints: grounds centre line, top of the slope past the bridge, castle door, BoB room, painting.",
     "color": "#60a5fa"
    },
    {
@@ -3054,7 +3082,7 @@
    {
     "from": 2904,
     "label": "Coin search",
-    "note": "Curiosity GA (128 \u00d7 600 frames, 1-frame commit): 30 per coin + novelty, -5000 for a death. 22 coins.",
+    "note": "Curiosity GA (128 × 600 frames, 1-frame commit): 30 per coin + novelty, -5000 for a death. 22 coins.",
     "color": "#22d3ee"
    }
   ]
@@ -3076,7 +3104,7 @@
    {
     "from": 1690,
     "label": "Run v5: castle to the summit",
-    "note": "Objective pool (PosDist, Painting::Enter, coins, doors\u2026) grows the tree into BoB and up the mountain.",
+    "note": "Objective pool (PosDist, Painting::Enter, coins, doors…) grows the tree into BoB and up the mountain.",
     "color": "#4c8bf5"
    },
    {
@@ -3098,24 +3126,24 @@
     "Start",
     "Search (min)",
     "States",
-    "Mario::\u200bPosDist",
-    "Mario::\u200bPosTime",
-    "Mario::\u200bSettle",
-    "Mario::\u200bWait",
-    "Mario::\u200bGoToCastle",
-    "Door::\u200bEnter",
-    "Painting::\u200bEnter",
-    "Coin::\u200bCollect",
-    "Enemy::\u200bDefeat",
-    "Object::\u200bGrab",
-    "Npc::\u200bTalk",
-    "Boss::\u200bHit",
-    "Star::\u200bCollect",
-    "Dialog::\u200bNo",
-    "Dialog::\u200bRead",
-    "Dialog::\u200bYes",
-    "Menu::\u200bSaveAndContinue",
-    "Menu::\u200bSelectAct"
+    "Mario::​PosDist",
+    "Mario::​PosTime",
+    "Mario::​Settle",
+    "Mario::​Wait",
+    "Mario::​GoToCastle",
+    "Door::​Enter",
+    "Painting::​Enter",
+    "Coin::​Collect",
+    "Enemy::​Defeat",
+    "Object::​Grab",
+    "Npc::​Talk",
+    "Boss::​Hit",
+    "Star::​Collect",
+    "Dialog::​No",
+    "Dialog::​Read",
+    "Dialog::​Yes",
+    "Menu::​SaveAndContinue",
+    "Menu::​SelectAct"
    ],
    "rows": [
     {
@@ -3130,7 +3158,7 @@
        "start": 1271,
        "title": "v1: first Mario::PosDist at frame 1,721 (0:57.4 from power-on). Click to play."
       },
-      "\u2014",
+      "—",
       {
        "text": "0:58.0",
        "file": "obrrt/v1/first-Mario-Settle.m64",
@@ -3167,16 +3195,16 @@
        "start": 2098,
        "title": "v1: first Coin::Collect at frame 2,548 (1:24.9 from power-on). Click to play."
       },
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014"
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—"
      ]
     },
     {
@@ -3191,15 +3219,15 @@
        "start": 1271,
        "title": "v2: first Mario::PosDist at frame 1,721 (0:57.4 from power-on). Click to play."
       },
-      "\u2014",
+      "—",
       {
        "text": "0:58.7",
        "file": "obrrt/v2/first-Mario-Settle.m64",
        "start": 1312,
        "title": "v2: first Mario::Settle at frame 1,762 (0:58.7 from power-on). Click to play."
       },
-      "\u2014",
-      "\u2014",
+      "—",
+      "—",
       {
        "text": "1:19.3",
        "file": "obrrt/v2/first-Door-Enter.m64",
@@ -3218,16 +3246,16 @@
        "start": 1988,
        "title": "v2: first Coin::Collect at frame 2,438 (1:21.3 from power-on). Click to play."
       },
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014"
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—"
      ]
     },
     {
@@ -3242,7 +3270,7 @@
        "start": 1313,
        "title": "v3: first Mario::PosDist at frame 1,763 (0:58.8 from power-on). Click to play."
       },
-      "\u2014",
+      "—",
       {
        "text": "1:00.6",
        "file": "obrrt/v3/first-Mario-Settle.m64",
@@ -3279,16 +3307,16 @@
        "start": 2354,
        "title": "v3: first Coin::Collect at frame 2,804 (1:33.5 from power-on). Click to play."
       },
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014"
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—"
      ]
     },
     {
@@ -3303,7 +3331,7 @@
        "start": 1308,
        "title": "v4: first Mario::PosDist at frame 1,758 (0:58.6 from power-on). Click to play."
       },
-      "\u2014",
+      "—",
       {
        "text": "0:58.2",
        "file": "obrrt/v4/first-Mario-Settle.m64",
@@ -3340,21 +3368,21 @@
        "start": 2036,
        "title": "v4: first Coin::Collect at frame 2,486 (1:22.9 from power-on). Click to play."
       },
-      "\u2014",
+      "—",
       {
        "text": "1:37.7",
        "file": "obrrt/v4/first-Object-Grab.m64",
        "start": 2481,
        "title": "v4: first Object::Grab at frame 2,931 (1:37.7 from power-on). Click to play."
       },
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014"
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—"
      ]
     },
     {
@@ -3369,7 +3397,7 @@
        "start": 1308,
        "title": "v5: first Mario::PosDist at frame 1,758 (0:58.6 from power-on). Click to play."
       },
-      "\u2014",
+      "—",
       {
        "text": "0:58.2",
        "file": "obrrt/v5/first-Mario-Settle.m64",
@@ -3406,21 +3434,21 @@
        "start": 1979,
        "title": "v5: first Coin::Collect at frame 2,429 (1:21.0 from power-on). Click to play."
       },
-      "\u2014",
+      "—",
       {
        "text": "1:38.0",
        "file": "obrrt/v5/first-Object-Grab.m64",
        "start": 2490,
        "title": "v5: first Object::Grab at frame 2,940 (1:38.0 from power-on). Click to play."
       },
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014"
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—"
      ]
     },
     {
@@ -3435,7 +3463,7 @@
        "start": 1308,
        "title": "v6: first Mario::PosDist at frame 1,758 (0:58.6 from power-on). Click to play."
       },
-      "\u2014",
+      "—",
       {
        "text": "0:58.2",
        "file": "obrrt/v6/first-Mario-Settle.m64",
@@ -3472,26 +3500,26 @@
        "start": 2036,
        "title": "v6: first Coin::Collect at frame 2,486 (1:22.9 from power-on). Click to play."
       },
-      "\u2014",
+      "—",
       {
        "text": "1:38.2",
        "file": "obrrt/v6/first-Object-Grab.m64",
        "start": 2495,
        "title": "v6: first Object::Grab at frame 2,945 (1:38.2 from power-on). Click to play."
       },
-      "\u2014",
+      "—",
       {
        "text": "2:35.0",
        "file": "obrrt/v6/first-Boss-Hit.m64",
        "start": 4200,
        "title": "v6: first Boss::Hit at frame 4,650 (2:35.0 from power-on). Click to play."
       },
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014"
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—"
      ]
     },
     {
@@ -3506,7 +3534,7 @@
        "start": 1329,
        "title": "v7: first Mario::PosDist at frame 1,779 (0:59.3 from power-on). Click to play."
       },
-      "\u2014",
+      "—",
       {
        "text": "0:59.5",
        "file": "obrrt/v7/first-Mario-Settle.m64",
@@ -3555,19 +3583,19 @@
        "start": 2540,
        "title": "v7: first Object::Grab at frame 2,990 (1:39.7 from power-on). Click to play."
       },
-      "\u2014",
+      "—",
       {
        "text": "2:44.8",
        "file": "obrrt/v7/first-Boss-Hit.m64",
        "start": 4493,
        "title": "v7: first Boss::Hit at frame 4,943 (2:44.8 from power-on). Click to play."
       },
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014"
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—"
      ]
     },
     {
@@ -3648,12 +3676,12 @@
        "start": 4925,
        "title": "v8: first Boss::Hit at frame 5,375 (2:59.2 from power-on). Click to play."
       },
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014"
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—"
      ]
     },
     {
@@ -3686,25 +3714,25 @@
        "start": 1960,
        "title": "v9: first Mario::Wait at frame 2,410 (1:20.3 from power-on). Click to play."
       },
-      "\u2014",
+      "—",
       {
        "text": "1:21.1",
        "file": "obrrt/v9/first-Door-Enter.m64",
        "start": 1984,
        "title": "v9: first Door::Enter at frame 2,434 (1:21.1 from power-on). Click to play."
       },
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014"
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—"
      ]
     },
     {
@@ -3907,11 +3935,11 @@
        "start": 6299,
        "title": "chain1: first Star::Collect at frame 6,749 (3:45.0 from power-on). Click to play."
       },
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014"
+      "—",
+      "—",
+      "—",
+      "—",
+      "—"
      ]
     },
     {
@@ -3926,7 +3954,7 @@
        "start": 4095,
        "title": "king1: first Mario::PosDist at frame 4,545 (2:31.5 from power-on). Click to play."
       },
-      "\u2014",
+      "—",
       {
        "text": "2:31.1",
        "file": "obrrt/king1/first-Mario-Settle.m64",
@@ -3951,33 +3979,33 @@
        "start": 4308,
        "title": "king1: first Door::Enter at frame 4,758 (2:38.6 from power-on). Click to play."
       },
-      "\u2014",
+      "—",
       {
        "text": "2:32.8",
        "file": "obrrt/king1/first-Coin-Collect.m64",
        "start": 4134,
        "title": "king1: first Coin::Collect at frame 4,584 (2:32.8 from power-on). Click to play."
       },
-      "\u2014",
+      "—",
       {
        "text": "2:35.6",
        "file": "obrrt/king1/first-Object-Grab.m64",
        "start": 4218,
        "title": "king1: first Object::Grab at frame 4,668 (2:35.6 from power-on). Click to play."
       },
-      "\u2014",
+      "—",
       {
        "text": "2:40.4",
        "file": "obrrt/king1/first-Boss-Hit.m64",
        "start": 4362,
        "title": "king1: first Boss::Hit at frame 4,812 (2:40.4 from power-on). Click to play."
       },
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014"
+      "—",
+      "—",
+      "—",
+      "—",
+      "—",
+      "—"
      ]
     },
     {
@@ -3992,7 +4020,7 @@
        "start": 4095,
        "title": "king2: first Mario::PosDist at frame 4,545 (2:31.5 from power-on). Click to play."
       },
-      "\u2014",
+      "—",
       {
        "text": "2:31.1",
        "file": "obrrt/king2/first-Mario-Settle.m64",
@@ -4029,14 +4057,14 @@
        "start": 4134,
        "title": "king2: first Coin::Collect at frame 4,584 (2:32.8 from power-on). Click to play."
       },
-      "\u2014",
+      "—",
       {
        "text": "2:35.6",
        "file": "obrrt/king2/first-Object-Grab.m64",
        "start": 4218,
        "title": "king2: first Object::Grab at frame 4,668 (2:35.6 from power-on). Click to play."
       },
-      "\u2014",
+      "—",
       {
        "text": "2:40.4",
        "file": "obrrt/king2/first-Boss-Hit.m64",
@@ -4049,11 +4077,11 @@
        "start": 5650,
        "title": "king2: first Star::Collect at frame 6,100 (3:23.3 from power-on). Click to play."
       },
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014",
-      "\u2014"
+      "—",
+      "—",
+      "—",
+      "—",
+      "—"
      ]
     },
     {
@@ -4134,16 +4162,16 @@
        "start": 4307,
        "title": "modal1: first Boss::Hit at frame 4,757 (2:38.6 from power-on). Click to play."
       },
-      "\u2014",
-      "\u2014",
+      "—",
+      "—",
       {
        "text": "3:04.0",
        "file": "obrrt/modal1/first-Dialog-Read.m64",
        "start": 5069,
        "title": "modal1: first Dialog::Read at frame 5,519 (3:04.0 from power-on). Click to play."
       },
-      "\u2014",
-      "\u2014",
+      "—",
+      "—",
       {
        "text": "3:15.1",
        "file": "obrrt/modal1/first-Menu-SelectAct.m64",
@@ -4153,7 +4181,7 @@
      ]
     }
    ],
-   "note": "\u2014 means the run never completed that objective type. Times are game time at 30 frames per second, including the 1,690 frames of menus and intro. Generated by objective-rrt/tools/viewer_table.py."
+   "note": "— means the run never completed that objective type. Times are game time at 30 frames per second, including the 1,690 frames of menus and intro. Generated by objective-rrt/tools/viewer_table.py."
   }
  },
  {
@@ -4178,18 +4206,18 @@
       "v33-fixA-route",
       "#28669",
       {
-       "text": "Open tree \u25b8",
+       "text": "Open tree ▸",
        "href": "?tree=v33-fixA-route&zone=6:1&node=28669",
        "title": "The v33-fixA-route tree, at state #28669"
       },
       {
-       "text": "\u25b6 Replay",
+       "text": "▶ Replay",
        "file": "obrrt/nodes/v33-fixA-route-node-28669.m64",
        "start": 0,
        "title": "Power-on to state #28669 (13:07.5)"
       },
       "Castle",
-      "8\u2605 0\ud83d\udd11",
+      "8★ 0🔑",
       "13:07.5",
       "First 8-star state: v33-fixA resumed 100 M frames with decay-route (adds a WF star)"
      ]
@@ -4199,18 +4227,18 @@
       "v33-fixA",
       "#25992",
       {
-       "text": "Open tree \u25b8",
+       "text": "Open tree ▸",
        "href": "?tree=v33-fixA&zone=6:1&node=25992",
        "title": "The v33-fixA tree, at state #25992"
       },
       {
-       "text": "\u25b6 Replay",
+       "text": "▶ Replay",
        "file": "obrrt/nodes/v33-fixA-node-25992.m64",
        "start": 0,
        "title": "Power-on to state #25992 (11:41.2)"
       },
       "Castle",
-      "7\u2605 0\ud83d\udd11",
+      "7★ 0🔑",
       "11:41.2",
       "First 7-star state: v32-chomp-s3 resumed to 1 B frames with the resume fix (adds a PSS star and a second WF star)"
      ]
@@ -4220,18 +4248,18 @@
       "v32-chomp-s3",
       "#12679",
       {
-       "text": "Open tree \u25b8",
+       "text": "Open tree ▸",
        "href": "?tree=v32-chomp-s3&zone=6:1&node=12679",
        "title": "The v32-chomp-s3 tree, at state #12679"
       },
       {
-       "text": "\u25b6 Replay",
+       "text": "▶ Replay",
        "file": "obrrt/nodes/v32-chomp-s3-node-12679.m64",
        "start": 0,
        "title": "Power-on to state #12679 (9:11.6)"
       },
       "Castle",
-      "5\u2605 0\ud83d\udd11",
+      "5★ 0🔑",
       "9:11.6",
       "First 5-star state within 500 M frames (Chomp fix + action-aware steering)"
      ]
@@ -4241,18 +4269,18 @@
       "v19-soft-1b",
       "#24453",
       {
-       "text": "Open tree \u25b8",
+       "text": "Open tree ▸",
        "href": "?tree=v19-soft-1b&zone=6:1&node=24453",
        "title": "The v19-soft-1b tree, at state #24453"
       },
       {
-       "text": "\u25b6 Replay",
+       "text": "▶ Replay",
        "file": "obrrt/nodes/v19-soft-1b-node-24453.m64",
        "start": 0,
        "title": "Power-on to state #24453 (9:26.7)"
       },
       "Castle",
-      "6\u2605 0\ud83d\udd11",
+      "6★ 0🔑",
       "9:26.7",
       "First 6-star state: v19 continued to 1 B frames (adds a PSS star and a second CCM star)"
      ]
@@ -4262,18 +4290,18 @@
       "v19-soft",
       "#6999",
       {
-       "text": "Open tree \u25b8",
+       "text": "Open tree ▸",
        "href": "?tree=v19-soft&zone=6:1&node=6999",
        "title": "The v19-soft tree, at state #6999"
       },
       {
-       "text": "\u25b6 Replay",
+       "text": "▶ Replay",
        "file": "obrrt/nodes/v19-soft-node-6999.m64",
        "start": 0,
        "title": "Power-on to state #6999 (6:33.8)"
       },
       "Castle",
-      "4\u2605 0\ud83d\udd11",
+      "4★ 0🔑",
       "6:33.8",
       "First 4-star state: Chomp, two WF stars, a CCM star (soft dedupe)"
      ]
@@ -4283,18 +4311,18 @@
       "v17-gated",
       "#9745",
       {
-       "text": "Open tree \u25b8",
+       "text": "Open tree ▸",
        "href": "?tree=v17-gated&zone=24:1&node=9745",
        "title": "The v17-gated tree, at state #9745 in Whomp's Fortress"
       },
       {
-       "text": "\u25b6 Replay",
+       "text": "▶ Replay",
        "file": "obrrt/nodes/v17-gated-node-9745.m64",
        "start": 0,
        "title": "Power-on to state #9745 (6:28.2)"
       },
       "Whomp's Fortress",
-      "2\u2605 0\ud83d\udd11",
+      "2★ 0🔑",
       "6:28.2",
       "First run past one star: BoB Chain Chomp star, then WF"
      ]
@@ -4304,18 +4332,18 @@
       "v20-round128",
       "#7858",
       {
-       "text": "Open tree \u25b8",
+       "text": "Open tree ▸",
        "href": "?tree=v20-round128&zone=24:1&node=7858",
        "title": "The v20-round128 tree, at state #7858 in Whomp's Fortress"
       },
       {
-       "text": "\u25b6 Replay",
+       "text": "▶ Replay",
        "file": "obrrt/nodes/v20-round128-node-7858.m64",
        "start": 0,
        "title": "Power-on to state #7858 (4:38.6)"
       },
       "Whomp's Fortress",
-      "1\u2605 0\ud83d\udd11",
+      "1★ 0🔑",
       "4:38.6",
       "Collecting a WF star (batch size 128)"
      ]
@@ -4325,18 +4353,18 @@
       "v14-pickb",
       "#12677",
       {
-       "text": "Open tree \u25b8",
+       "text": "Open tree ▸",
        "href": "?tree=v14-pickb&zone=27:1&node=12677",
        "title": "The v14-pickb tree, at state #12677 in Peach's Secret Slide"
       },
       {
-       "text": "\u25b6 Replay",
+       "text": "▶ Replay",
        "file": "obrrt/nodes/v14-pickb-node-12677.m64",
        "start": 0,
        "title": "Power-on to state #12677 (4:04.9)"
       },
       "Peach's Secret Slide",
-      "1\u2605 0\ud83d\udd11",
+      "1★ 0🔑",
       "4:04.9",
       "Into PSS after the Chomp star (pick-by-b)"
      ]
@@ -8624,7 +8652,7 @@
     {
      "cells": [
       "Campaign t1: the whole run so far",
-      "120\u2605 2\ud83d\udd11",
+      "120★ 2🔑",
       726580,
       "403:39.3",
       "114.57 B",
@@ -8636,7 +8664,7 @@
     {
      "cells": [
       "Route to Bowser key 1",
-      "19\u2605 1\ud83d\udd11",
+      "19★ 1🔑",
       54353,
       "30:11.8",
       "94.5 + 21.0 + 4.2 M",
@@ -9058,7 +9086,7 @@
     {
      "cells": [
       "JRB red coins (side campaign jrbcp)",
-      "20\u2605 0\ud83d\udd11",
+      "20★ 0🔑",
       52783,
       "29:19.4",
       "125.1 M",
@@ -9462,7 +9490,7 @@
     {
      "cells": [
       "WF 100 coins by coin legs (test campaign coin1)",
-      "33\u2605 1\ud83d\udd11",
+      "33★ 1🔑",
       92772,
       "51:32.4",
       "120.1 + 32.0 M",
@@ -10100,7 +10128,7 @@
     {
      "cells": [
       "BoB 100 coins with the wing cap (scout sc1)",
-      "38\u2605 1\ud83d\udd11",
+      "38★ 1🔑",
       137963,
       "76:38.8",
       "~342 M",
@@ -10840,7 +10868,7 @@
     {
      "cells": [
       "Failure: SSL, Inside the Ancient Pyramid",
-      "22\u2605 1\ud83d\udd11",
+      "22★ 1🔑",
       61063,
       "33:55.4",
       "123.3 M",

@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-10T01:33:30Z",
+ "generated_at": "2026-12-10T02:06:56Z",
  "reference_id": "us_7310m",
  "reference": {
   "name": "TASVideos 7310M",
@@ -7,7 +7,7 @@
  },
  "matrix": {
   "us": {
-   "frames": "us_vi",
+   "frames": "us_frames",
    "vi": "us_vi"
   },
   "jp": {
@@ -17,8 +17,7 @@
  },
  "aliases": {
   "jp_frames": "jp_vi",
-  "us_frames": "us_vi",
-  "us_wr": "us_vi",
+  "us_wr": "us_frames",
   "jp_master": "jp_vi",
   "ref": "us_7310m"
  },
@@ -51,13 +50,12 @@
   },
   {
    "id": "us_vi",
-   "short": "US WR",
-   "label": "US 120★ WR (128,787f · 267,189 VIs)",
+   "short": "US VI WR",
+   "label": "US 120★ VI WR (128,787f · 267,189 VIs)",
    "rom": "us",
-   "track": "frames+vi",
+   "track": "vi",
    "roles": [
-    "vi",
-    "frames"
+    "vi"
    ],
    "timestamp": "2026-12-10T00:45:00Z",
    "file": "obrrt2/us-120star-wr-2026-12-10-128787-vi267189.m64",
@@ -105,6 +103,31 @@
    ]
   },
   {
+   "id": "us_frames",
+   "short": "US Frames WR",
+   "label": "US 120★ Frames WR (128,783f · 267,222 VIs)",
+   "rom": "us",
+   "track": "frames",
+   "roles": [
+    "frames"
+   ],
+   "timestamp": "2026-12-10T01:52:57Z",
+   "file": "obrrt2/us-120star-wr-2026-12-10-128783-vi267222.m64",
+   "file_mupen64plus": "obrrt2/us-120star-wr-2026-12-10-128783-vi267222-mupen64plus.m64",
+   "sha256": "216d533b1cd29e6270792d430f6b948a46f49911e28553691d307a2ce73a6c87",
+   "sha256_mupen64plus": "9ae8ba4c1e8155b9cf4f7791001e993306845202863bdd04291df31a115efe7b",
+   "inputs": 128783,
+   "frames": 128783,
+   "star_120_frame": 127494,
+   "grand_star_frame": 128782,
+   "vis": 267222,
+   "lag_vis": 9656,
+   "cf_safe": false,
+   "vi_json": "delta/vi_us_frames.json",
+   "source": "runs/ds_swarm/shared_notes/us_v89_frames_128783_cf0.m64",
+   "regions": []
+  },
+  {
    "id": "us_7310m",
    "short": "US 7310M (Ref)",
    "label": "US 120★ Reference 7310M (128,808f · 267,255 VIs)",
@@ -142,6 +165,16 @@
    "vis_delta": 1757
   },
   {
+   "id": "jp_vi-us_frames",
+   "left": "jp_vi",
+   "right": "us_frames",
+   "delta_json": "delta/pair_jp_vi_vs_us_frames.json",
+   "default_star": "THI:0x40",
+   "default_vi_visit": "V071",
+   "frames_delta": 467,
+   "vis_delta": 1724
+  },
+  {
    "id": "jp_vi-us_7310m",
    "left": "jp_vi",
    "right": "us_7310m",
@@ -152,6 +185,16 @@
    "vis_delta": 1691
   },
   {
+   "id": "us_vi-us_frames",
+   "left": "us_vi",
+   "right": "us_frames",
+   "delta_json": "delta/pair_us_vi_vs_us_frames.json",
+   "default_star": "RR:0x01",
+   "default_vi_visit": "V093",
+   "frames_delta": 4,
+   "vis_delta": -33
+  },
+  {
    "id": "us_vi-us_7310m",
    "left": "us_vi",
    "right": "us_7310m",
@@ -160,6 +203,16 @@
    "default_vi_visit": "V098",
    "frames_delta": -21,
    "vis_delta": -66
+  },
+  {
+   "id": "us_frames-us_7310m",
+   "left": "us_frames",
+   "right": "us_7310m",
+   "delta_json": "delta/pair_us_frames_vs_us_7310m.json",
+   "default_star": "WMOTR:0x01",
+   "default_vi_visit": "V098",
+   "frames_delta": -25,
+   "vis_delta": -33
   }
  ]
 }
