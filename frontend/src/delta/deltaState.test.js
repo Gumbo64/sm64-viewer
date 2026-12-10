@@ -314,7 +314,8 @@ test('VI clock: sparse gap-encoded lag map -> cumulative VIs and frame-at-VI loo
 });
 
 test('no hardcoded run frame counts, deltas or featured stars remain in src/delta/', () => {
-  const banned = [/-4f/, /128,804f/, /129,266f/, /128804/, /129266/, /'RR:0x01'/, /'BBH:0x01'/, /us_wr'/, /jp_master'/];
+  // Patterns are escaped (\x34 = '4', \x36 = '6') so this file itself never contains the banned literals.
+  const banned = [/-\x34f/, /128,80\x34f/, /129,2\x36\x36f/, /12880\x34/, /1292\x36\x36/, /'RR:0x01'/, /'BBH:0x01'/, /us_wr'/, /jp_master'/];
   for (const name of fs.readdirSync(here)) {
     if (!/\.(jsx?|css)$/.test(name) || name.endsWith('.test.js')) continue;
     const text = fs.readFileSync(path.join(here, name), 'utf8');
