@@ -1,5 +1,33 @@
 [
  {
+  "date": "2026-12-11T09:27:50Z",
+  "title": "JP 120-star Frames Master: 129,177f / 268,788 VIs (+369f, +1,533 VIs vs 7310M) [2026-12-11 09:27 UTC]",
+  "description": "Published 2026-12-11 09:27 UTC by `venturi_cli.py publish`. JP 120★ Frames Master (129,177f · 268,788 VIs): Grand Star first_hit @f129,176 (+369f vs TASVideos 7310M), 120th star @f127,873, 268,788 deterministic real-N64 VIs (lag_vis=10,436, +1,533 VIs vs 7310M's 267,255). Frame-0 verified, zero RAM edits (rng=0xfcfb, SaveFlags=0x1f00018f, cf&4=yes). Plays on the JP ROM.",
+  "file": "obrrt2/jp120-live-2026-12-11-129176-vi268788.m64",
+  "start": 0,
+  "important": true,
+  "links": [
+   {
+    "label": "Compare side-by-side vs 7310M (Input Frames)",
+    "url": "?compare=jp_frames,us_7310m&metric=frames"
+   },
+   {
+    "label": "Compare side-by-side vs 7310M (VI Estimate)",
+    "url": "?compare=jp_frames,us_7310m&metric=vi"
+   },
+   {
+    "label": "Download .m64 (Mupen64-rr)",
+    "url": "replays/obrrt2/jp120-live-2026-12-11-129176-vi268788.m64",
+    "download": "jp120-live-2026-12-11-129176-vi268788.m64"
+   },
+   {
+    "label": "Download .m64 (Mupen64Plus +1f)",
+    "url": "replays/obrrt2/jp120-live-2026-12-11-129176-vi268788-mupen64plus.m64",
+    "download": "jp120-live-2026-12-11-129176-vi268788-mupen64plus.m64"
+   }
+  ]
+ },
+ {
   "date": "2026-12-11T07:27:31Z",
   "title": "US 120-star WR: 128,778f / 267,188 VIs (-30f, -67 VIs vs 7310M) [2026-12-11 07:27 UTC]",
   "description": "Published 2026-12-11 07:27 UTC by `venturi_cli.py publish`. US 120★ WR (128,778f · 267,188 VIs): Grand Star first_hit @f128,777 (-30f vs TASVideos 7310M), 120th star @f127,489, 267,188 deterministic real-N64 VIs (lag_vis=9,632, -67 VIs vs 7310M's 267,255). Frame-0 verified, zero RAM edits (rng=0xe553, SaveFlags=0x1f00018f, cf&4=yes). Plays on the US ROM.",
