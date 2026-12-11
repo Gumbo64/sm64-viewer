@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-11T04:36:47Z",
+ "generated_at": "2026-12-11T05:15:50Z",
  "reference_id": "us_7310m",
  "reference": {
   "name": "TASVideos 7310M",
@@ -26,27 +26,27 @@
   {
    "id": "jp_vi",
    "short": "JP Master",
-   "label": "JP 120★ Master (129,242f · 268,928 VIs)",
+   "label": "JP 120★ Master (129,178f · 268,801 VIs)",
    "rom": "jp",
    "track": "frames+vi",
    "roles": [
     "vi",
     "frames"
    ],
-   "timestamp": "2026-12-11T04:33:30Z",
-   "file": "obrrt2/jp120-live-2026-12-11-129241-vi268928.m64",
-   "file_mupen64plus": "obrrt2/jp120-live-2026-12-11-129241-vi268928-mupen64plus.m64",
-   "sha256": "954f207f645680b2bca1739160a9ab009de10290518e3e8677133061cff4f6de",
-   "sha256_mupen64plus": "29216d808186505bc6bfca9f7ef544f6889c98bb9d9abdb48b1a59b85d4fa058",
-   "inputs": 129241,
-   "frames": 129242,
-   "star_120_frame": 127938,
-   "grand_star_frame": 129241,
-   "vis": 268928,
-   "lag_vis": 10446,
+   "timestamp": "2026-12-11T05:12:31Z",
+   "file": "obrrt2/jp120-live-2026-12-11-129177-vi268801.m64",
+   "file_mupen64plus": "obrrt2/jp120-live-2026-12-11-129177-vi268801-mupen64plus.m64",
+   "sha256": "a0c09e8c58c9d9b89ebe0bf79b0fe5a937dacc7ac70aa317b43f04859034e98d",
+   "sha256_mupen64plus": "f15b19785354ca5a2f4b40283bd635a62ce3db9df8ae1473b8a18d6fd50da63d",
+   "inputs": 129177,
+   "frames": 129178,
+   "star_120_frame": 127874,
+   "grand_star_frame": 129177,
+   "vis": 268801,
+   "lag_vis": 10447,
    "cf_safe": true,
    "vi_json": "delta/vi_jp_vi.json",
-   "source": "runs/ds_swarm/shared_notes/jp_v114_cf4_120star_129241_VERIFIED_WR.m64",
+   "source": "runs/ds_swarm/shared_notes/jp_v114_cf4_120star_m64f_129177_VERIFIED_WR.m64",
    "regions": []
   },
   {
@@ -107,20 +107,20 @@
    "left": "jp_vi",
    "right": "us_vi",
    "delta_json": "delta/pair_jp_vi_vs_us_vi.json",
-   "default_star": "THI:0x40",
+   "default_star": "JRB:0x10",
    "default_vi_visit": "V071",
-   "frames_delta": 463,
-   "vis_delta": 1749
+   "frames_delta": 399,
+   "vis_delta": 1622
   },
   {
    "id": "jp_vi-us_7310m",
    "left": "jp_vi",
    "right": "us_7310m",
    "delta_json": "delta/pair_jp_vi_vs_us_7310m.json",
-   "default_star": "THI:0x40",
+   "default_star": "JRB:0x10",
    "default_vi_visit": "V071",
-   "frames_delta": 434,
-   "vis_delta": 1673
+   "frames_delta": 370,
+   "vis_delta": 1546
   },
   {
    "id": "us_vi-us_7310m",
