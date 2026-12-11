@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-11T05:15:50Z",
+ "generated_at": "2026-12-11T07:30:44Z",
  "reference_id": "us_7310m",
  "reference": {
   "name": "TASVideos 7310M",
@@ -52,27 +52,27 @@
   {
    "id": "us_vi",
    "short": "US WR",
-   "label": "US 120★ WR (128,779f · 267,179 VIs)",
+   "label": "US 120★ WR (128,778f · 267,188 VIs)",
    "rom": "us",
    "track": "frames+vi",
    "roles": [
     "vi",
     "frames"
    ],
-   "timestamp": "2026-12-11T04:33:30Z",
-   "file": "obrrt2/us-120star-wr-2026-12-11-128779-vi267179.m64",
-   "file_mupen64plus": "obrrt2/us-120star-wr-2026-12-11-128779-vi267179-mupen64plus.m64",
-   "sha256": "dc745f2df69cf29033d78698d8a20f9dd2cec93d4bdbd12a2169add7810a2e90",
-   "sha256_mupen64plus": "2c76f7b8bb6a838b1312333b7de30663217a6e3c9d8fb0e320135330d6eeb929",
-   "inputs": 128779,
-   "frames": 128779,
-   "star_120_frame": 127490,
-   "grand_star_frame": 128778,
-   "vis": 267179,
-   "lag_vis": 9621,
+   "timestamp": "2026-12-11T07:27:31Z",
+   "file": "obrrt2/us-120star-wr-2026-12-11-128778-vi267188.m64",
+   "file_mupen64plus": "obrrt2/us-120star-wr-2026-12-11-128778-vi267188-mupen64plus.m64",
+   "sha256": "62ec10181aa92037e2368a17cdfeb506be8464eda0c7c6142b921cd28b075ac6",
+   "sha256_mupen64plus": "e1ec15c574771999e0941d422bc4de6b8ec42ef8810c52337208cdd1697fb60d",
+   "inputs": 128778,
+   "frames": 128778,
+   "star_120_frame": 127489,
+   "grand_star_frame": 128777,
+   "vis": 267188,
+   "lag_vis": 9632,
    "cf_safe": true,
    "vi_json": "delta/vi_us_vi.json",
-   "source": "runs/ds_swarm/shared_notes/us_v114_cf4_120star_128779_VERIFIED_WR.m64",
+   "source": "runs/ds_swarm/shared_notes/us_v115_cf4_120star_128778_VERIFIED_WR.m64",
    "regions": []
   },
   {
@@ -109,8 +109,8 @@
    "delta_json": "delta/pair_jp_vi_vs_us_vi.json",
    "default_star": "JRB:0x10",
    "default_vi_visit": "V071",
-   "frames_delta": 399,
-   "vis_delta": 1622
+   "frames_delta": 400,
+   "vis_delta": 1613
   },
   {
    "id": "jp_vi-us_7310m",
@@ -129,8 +129,8 @@
    "delta_json": "delta/pair_us_vi_vs_us_7310m.json",
    "default_star": "WMOTR:0x01",
    "default_vi_visit": "V098",
-   "frames_delta": -29,
-   "vis_delta": -76
+   "frames_delta": -30,
+   "vis_delta": -67
   }
  ]
 }
