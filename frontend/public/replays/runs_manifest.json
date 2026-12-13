@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-13T08:55:00Z",
+ "generated_at": "2026-12-13T09:47:58Z",
  "reference_id": "us_7310m",
  "reference": {
   "name": "TASVideos 7310M",
@@ -25,27 +25,27 @@
   {
    "id": "jp_vi",
    "short": "JP Master",
-   "label": "JP 120★ Master (129,177f · 268,142 VIs)",
+   "label": "JP 120★ Master (129,177f · 268,096 VIs)",
    "rom": "jp",
    "track": "frames+vi",
    "roles": [
     "vi",
     "frames"
    ],
-   "timestamp": "2026-12-13T08:51:11Z",
-   "file": "obrrt2/jp120-live-2026-12-13-129176-vi268142.m64",
-   "file_mupen64plus": "obrrt2/jp120-live-2026-12-13-129176-vi268142-mupen64plus.m64",
-   "sha256": "e6bb0a676df2bdee0e6089af21a3f43c09451b15a18a626b37209a70c20096a8",
-   "sha256_mupen64plus": "f3fbce5e6bb45ec04ed0661bfbf60e79828aca639c04eef8562af1f0a206b2c0",
+   "timestamp": "2026-12-13T09:43:18Z",
+   "file": "obrrt2/jp120-live-2026-12-13-129176-vi268096.m64",
+   "file_mupen64plus": "obrrt2/jp120-live-2026-12-13-129176-vi268096-mupen64plus.m64",
+   "sha256": "51816a6036644295df2febd5d9d4405b6ec984ac1ae156556fbd3a988451404f",
+   "sha256_mupen64plus": "34bb6ee1e2192628810e72bf4e7ffbc7613f6880c3d26c0eeb1edd146d4e6f40",
    "inputs": 129176,
    "frames": 129177,
    "star_120_frame": 127873,
    "grand_star_frame": 129176,
-   "vis": 268142,
-   "lag_vis": 9790,
+   "vis": 268096,
+   "lag_vis": 9744,
    "cf_safe": true,
    "vi_json": "delta/vi_jp_vi.json",
-   "source": "runs/ds_swarm/shared_notes/jp_v135_cf4_120star_129176_nosave_WR.m64",
+   "source": "runs/ds_swarm/shared_notes/jp_v136_astra_cf4_120star_129176_268096vi.m64",
    "regions": []
   },
   {
@@ -133,7 +133,7 @@
    "default_star": "JRB:0x10",
    "default_vi_visit": "V071",
    "frames_delta": 398,
-   "vis_delta": 979
+   "vis_delta": 933
   },
   {
    "id": "jp_vi-us_frames",
@@ -143,7 +143,7 @@
    "default_star": "JRB:0x10",
    "default_vi_visit": "V071",
    "frames_delta": 399,
-   "vis_delta": 970
+   "vis_delta": 924
   },
   {
    "id": "jp_vi-us_7310m",
@@ -153,7 +153,7 @@
    "default_star": "JRB:0x10",
    "default_vi_visit": "V071",
    "frames_delta": 369,
-   "vis_delta": 887
+   "vis_delta": 841
   },
   {
    "id": "us_vi-us_frames",
