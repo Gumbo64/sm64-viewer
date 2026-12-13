@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-13T09:47:58Z",
+ "generated_at": "2026-12-13T15:06:12Z",
  "reference_id": "us_7310m",
  "reference": {
   "name": "TASVideos 7310M",
@@ -76,26 +76,26 @@
   {
    "id": "us_frames",
    "short": "US Frames WR",
-   "label": "US 120★ Frames WR (128,778f · 267,172 VIs)",
+   "label": "US 120★ Frames WR (128,778f · 267,170 VIs)",
    "rom": "us",
    "track": "frames",
    "roles": [
     "frames"
    ],
-   "timestamp": "2026-12-13T08:51:11Z",
-   "file": "obrrt2/us-120star-wr-2026-12-13-128778-vi267172.m64",
-   "file_mupen64plus": "obrrt2/us-120star-wr-2026-12-13-128778-vi267172-mupen64plus.m64",
-   "sha256": "15061939f8588e763f61448793122614a928c23026c5a7cd7398fd7756516fc0",
-   "sha256_mupen64plus": "42c10b1fa390ec4e14d2514b9f72312df7800ae745114ee8e35223c52334cd04",
+   "timestamp": "2026-12-13T15:02:05Z",
+   "file": "obrrt2/us-120star-wr-2026-12-13-128778-vi267170.m64",
+   "file_mupen64plus": "obrrt2/us-120star-wr-2026-12-13-128778-vi267170-mupen64plus.m64",
+   "sha256": "d1a8a95cc1ee68fc29cc6ecb653d92ae779c4e6cc0e2fa2b38d1968fe1f63835",
+   "sha256_mupen64plus": "a912fddc860fcd2e6f53a7f0a7a752721e45bdf8ca234a2f9e9f2f5f38df7895",
    "inputs": 128778,
    "frames": 128778,
    "star_120_frame": 127489,
    "grand_star_frame": 128777,
-   "vis": 267172,
-   "lag_vis": 9616,
+   "vis": 267170,
+   "lag_vis": 9614,
    "cf_safe": true,
    "vi_json": "delta/vi_us_frames.json",
-   "source": "runs/ds_swarm/shared_notes/us_v135_cf4_120star_128778_nosave_FRAMES_WR.m64",
+   "source": "runs/ds_swarm/shared_notes/us_v135_cf4_120star_128778_nosave_v083R_267170_FRAMES_WR.m64",
    "regions": []
   },
   {
@@ -143,7 +143,7 @@
    "default_star": "JRB:0x10",
    "default_vi_visit": "V071",
    "frames_delta": 399,
-   "vis_delta": 924
+   "vis_delta": 926
   },
   {
    "id": "jp_vi-us_7310m",
@@ -163,7 +163,7 @@
    "default_star": "VCUTM:0x01",
    "default_vi_visit": "V083",
    "frames_delta": 1,
-   "vis_delta": -9
+   "vis_delta": -7
   },
   {
    "id": "us_vi-us_7310m",
@@ -183,7 +183,7 @@
    "default_star": "WMOTR:0x01",
    "default_vi_visit": "V098",
    "frames_delta": -30,
-   "vis_delta": -83
+   "vis_delta": -85
   }
  ]
 }
