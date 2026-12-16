@@ -123,7 +123,7 @@ export default function EmbedPlayer() {
 
         player = new Player(pads, onChange);
         const safeCtrl = enhancePlayer(player, {
-          checkpointEvery: 30,
+          checkpointEvery: 120,
           rawMaxSpan: 3500,
           onPrewarm: (info) => {
             postParent({ type: 'sm64-embed-prewarm', slot, ...info });

@@ -20,6 +20,34 @@ const PAGE = 4096;
 const RAW_HEADER = 44;
 const STACK_LEN = 0x10000;
 
+/** Heuristic for mobile / memory-constrained devices where eager savestates cause GC lag. */
+export function isConstrainedDevice(env = typeof globalThis !== 'undefined' ? globalThis : null) {
+  if (!env) return false;
+  try {
+    const nav = env.navigator;
+    const ua = String(nav?.userAgent || '');
+    if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return true;
+    if (typeof nav?.deviceMemory === 'number' && nav.deviceMemory <= 4) return true;
+    if (typeof env.matchMedia === 'function' && env.matchMedia('(pointer: coarse)').matches) return true;
+    if (typeof env.innerWidth === 'number' && env.innerWidth > 0 && env.innerWidth <= 820) return true;
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+/** Resolve checkpoint spacing, cap, and background prewarm policy for current device. */
+export function resolveCheckpointPolicy(opts = {}, constrained = isConstrainedDevice()) {
+  const baseEvery = opts.checkpointEvery ?? 120;
+  const checkpointEvery = constrained ? Math.max(baseEvery, 240) : Math.max(30, baseEvery);
+  const maxCheckpoints = opts.maxCheckpoints ?? (constrained ? 8 : 24);
+  const maxRawBases = opts.maxRawBases ?? (constrained ? 1 : 2);
+  const prewarmEnabled = opts.prewarm ?? !constrained;
+  const sliceMs = opts.sliceMs ?? (constrained ? 5 : 8);
+  const sliceDelayMs = opts.sliceDelayMs ?? (constrained ? 160 : 90);
+  return { checkpointEvery, maxCheckpoints, maxRawBases, prewarmEnabled, sliceMs, sliceDelayMs };
+}
+
 function muteCanvas(canvas) {
   let gl = null;
   try {
@@ -48,7 +76,7 @@ function muteCanvas(canvas) {
  * Uses a per-byteLength `rawBases` map so entering a course whose heap grew from Castle Hub
  * creates one compact course-sized base instead of saving 13 MB full snapshots every checkpoint!
  */
-export function fastSaveRawState(engine, rawBases) {
+export function fastSaveRawState(engine, rawBases, maxRawBases = 2) {
   if (!engine || typeof engine.save_state !== 'function') return null;
   try {
     const t = engine.translator;
@@ -65,7 +93,7 @@ export function fastSaveRawState(engine, rawBases) {
     const base = rawBases.get(fullLen);
     if (!base || (dataStart & 3) !== 0 || (heapLen & 3) !== 0) {
       const full = engine.save_state();
-      if (rawBases.size > 4) rawBases.clear();
+      if (rawBases.size >= maxRawBases) rawBases.clear();
       rawBases.set(full.length, full);
       return { raw: full, base: null };
     }
@@ -131,7 +159,10 @@ export function fastSaveRawState(engine, rawBases) {
  * landing, dense timeline checkpoints, and optional non-blocking background
  * pre-warming of the active visit window.
  */
-export function enhancePlayer(player, { checkpointEvery = 30, rawMaxSpan = 3500, onPrewarm = null } = {}) {
+export function enhancePlayer(player, opts = {}) {
+  const { rawMaxSpan = 3500, onPrewarm = null } = opts;
+  const { checkpointEvery, maxCheckpoints, maxRawBases, prewarmEnabled, sliceMs, sliceDelayMs } =
+    resolveCheckpointPolicy(opts);
   let safeLandHint = null;
   let visitWindow = null; // { start, end } | null
   let prewarmTimer = 0;
@@ -146,13 +177,13 @@ export function enhancePlayer(player, { checkpointEvery = 30, rawMaxSpan = 3500,
 
   if (player.trail) {
     player.trail.every = checkpointEvery;
-    player.trail.max = Math.max(player.trail.max || 400, 400);
+    player.trail.max = maxCheckpoints;
   }
 
   // Always snapshot native RAW visual engine memory via fast Uint32Array deltas.
   const origSave = player.saveState.bind(player);
   player.saveState = () => {
-    const fast = fastSaveRawState(player.engine, rawBases);
+    const fast = fastSaveRawState(player.engine, rawBases, maxRawBases);
     return fast ?? origSave();
   };
 
@@ -252,17 +283,30 @@ export function enhancePlayer(player, { checkpointEvery = 30, rawMaxSpan = 3500,
     }
   }
 
-  function schedulePrewarm(delayMs = 50) {
+  function schedulePrewarm(delayMs = sliceDelayMs) {
     stopPrewarm();
-    if (!visitWindow || player.dead) return;
+    if (!prewarmEnabled || !visitWindow || player.dead) return;
     prewarmTimer = setTimeout(runPrewarmSlice, delayMs);
+  }
+
+  function pruneTrailForWindow(start, end) {
+    const states = player.trail?.states;
+    if (!states || states.size <= 2) return;
+    let keepBefore = -1;
+    for (const f of states.keys()) {
+      if (f <= start && f > keepBefore) keepBefore = f;
+    }
+    for (const f of [...states.keys()]) {
+      if (f === keepBefore) continue;
+      if (f < start - checkpointEvery || f > end + 60) states.delete(f);
+    }
   }
 
   function runPrewarmSlice() {
     prewarmTimer = 0;
-    if (!visitWindow || player.dead || !player.engine) return;
+    if (!prewarmEnabled || !visitWindow || player.dead || !player.engine) return;
     if (player.playing || player.seeking || player.exporting) {
-      schedulePrewarm(120);
+      schedulePrewarm(Math.max(150, sliceDelayMs));
       return;
     }
 
@@ -272,15 +316,15 @@ export function enhancePlayer(player, { checkpointEvery = 30, rawMaxSpan = 3500,
     for (const f of player.trail.states.keys()) {
       if (f >= visitWindow.start && f <= endFrame && f > highestCached) highestCached = f;
     }
-    if (highestCached >= endFrame - checkpointEvery) {
-      prewarmCursor = endFrame;
-      onPrewarm?.({ cachedThrough: endFrame, trailSize: player.trail.size, done: true });
+    if (highestCached >= endFrame - checkpointEvery || player.trail.size >= maxCheckpoints) {
+      prewarmCursor = Math.max(highestCached, endFrame);
+      onPrewarm?.({ cachedThrough: prewarmCursor, trailSize: player.trail.size, done: true });
       return;
     }
 
     const baseCp = player.trail.nearest(highestCached);
     if (!baseCp || !baseCp.state?.raw) {
-      schedulePrewarm(120);
+      schedulePrewarm(160);
       return;
     }
 
@@ -288,7 +332,7 @@ export function enhancePlayer(player, { checkpointEvery = 30, rawMaxSpan = 3500,
     player.showFrozen?.();
     const curState = player.saveState();
     if (!curState) {
-      schedulePrewarm(150);
+      schedulePrewarm(180);
       return;
     }
     const keep = {
@@ -300,18 +344,21 @@ export function enhancePlayer(player, { checkpointEvery = 30, rawMaxSpan = 3500,
 
     const unmute = muteCanvas(player.canvas);
     player.quiet = true;
+    let reachedTarget = false;
     try {
       player.loadState(baseCp.state, baseCp.frame);
       const t0 = performance.now();
-      while (player.frame < endFrame && performance.now() - t0 < 12) {
+      const targetStep = Math.min(endFrame, highestCached + checkpointEvery);
+      while (player.frame < targetStep && performance.now() - t0 < sliceMs) {
         player.advance();
       }
-      // Save one checkpoint at the slice frontier if we progressed at least `checkpointEvery` frames.
-      if (player.frame > highestCached && !player.trail.has(player.frame)) {
+      reachedTarget = player.frame >= targetStep || player.frame >= endFrame;
+      // Only save at the slice frontier when we actually reached the next checkpoint interval (or visit end).
+      if (reachedTarget && player.frame > highestCached && !player.trail.has(player.frame)) {
         const edge = player.saveState();
         if (edge) player.trail.add(player.frame, edge);
       }
-      prewarmCursor = player.frame;
+      prewarmCursor = reachedTarget ? player.frame : endFrame;
     } finally {
       player.quiet = false;
       unmute();
@@ -322,9 +369,11 @@ export function enhancePlayer(player, { checkpointEvery = 30, rawMaxSpan = 3500,
       player.rendered = false;
     }
 
-    const done = prewarmCursor >= endFrame;
+    // If this device couldn't step a full checkpoint interval in one slice, stop prewarming
+    // cleanly instead of spamming dense checkpoints or spinning on slow hardware.
+    const done = !reachedTarget || prewarmCursor >= endFrame || player.trail.size >= maxCheckpoints;
     onPrewarm?.({ cachedThrough: prewarmCursor, trailSize: player.trail.size, done });
-    if (!done) schedulePrewarm(28);
+    if (!done) schedulePrewarm(sliceDelayMs);
   }
 
   const origDispose = player.dispose.bind(player);
@@ -345,8 +394,13 @@ export function enhancePlayer(player, { checkpointEvery = 30, rawMaxSpan = 3500,
         return;
       }
       visitWindow = { start: Math.max(0, Math.round(start)), end: Math.round(end) };
+      pruneTrailForWindow(visitWindow.start, visitWindow.end);
       prewarmCursor = visitWindow.start;
-      schedulePrewarm(80);
+      if (prewarmEnabled) {
+        schedulePrewarm(Math.max(120, sliceDelayMs));
+      } else {
+        onPrewarm?.({ cachedThrough: visitWindow.start, trailSize: player.trail?.size ?? 0, done: true });
+      }
     },
     stopPrewarm,
     getCachedThrough() {
