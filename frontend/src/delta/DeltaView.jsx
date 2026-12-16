@@ -8,6 +8,7 @@ import { LagSparkline, ViVisitBar, ViVisitTable } from './ViCompare';
 import {
   DEFAULT_SORT_DIR,
   DEFAULT_VI_SORT_DIR,
+  buildAutoplayQueue,
   buildPresets,
   decodeLagMap,
   effectiveMetric,
@@ -50,6 +51,79 @@ function fmtSigned(n) {
 }
 
 const visitEnd = (side) => side.actionable_frame ?? side.star_frame;
+
+function useAutoplay(data, metric, initial) {
+  const queue = useMemo(() => buildAutoplayQueue(data, metric), [data, metric]);
+  const [playback, setPlayback] = useState(initial ? { index: 0 } : null);
+  const [restartId, setRestartId] = useState(0);
+  const stop = useCallback(() => setPlayback(null), []);
+  const item = playback && queue[playback.index];
+
+  useEffect(() => {
+    if (data && !queue.length) stop();
+  }, [data, queue, stop]);
+
+  // A hold belongs to one clip. Navigation, pausing or leaving Compare cancels its timer.
+  useEffect(() => {
+    if (!playback?.deadline) return;
+    const remaining = playback.deadline - performance.now();
+    const timer = setTimeout(() => {
+      const left = Math.max(0, playback.deadline - performance.now());
+      setPlayback((current) => {
+        if (current !== playback) return current;
+        return left > 0 ? { ...current, remaining: left } : { index: current.index + 1 };
+      });
+    }, remaining > 1000 ? remaining - 1000 : remaining);
+    return () => clearTimeout(timer);
+  }, [playback]);
+
+  const play = (index) => setPlayback({ index });
+  const restart = () => {
+    setRestartId((value) => value + 1);
+    play(0);
+  };
+  const finish = () => {
+    const deadline = performance.now() + 2000;
+    setPlayback((current) => {
+      if (current !== playback) return current;
+      return current.index === queue.length - 1 ? { ...current, complete: true } : { ...current, remaining: 2000, deadline };
+    });
+  };
+  if (!item) return { queue, stop, restart, requested: Boolean(playback) };
+
+  const vi = metric === 'vi';
+  const { star, visit } = item;
+  const framesTotal = fmtSigned(data.summary.grand_star_delta);
+  const viTotal = `${fmtVis(data.vi_summary?.delta_vis)} VIs`;
+  const hud = {
+    restartId,
+    index: playback.index + 1,
+    total: queue.length,
+    title: vi ? `${visit.visit} ${visit.course} — ${visit.star_keys.join(' · ')}` : `#${star.index} ${star.key} — ${star.star_label}`,
+    rowDeltaLabel: vi ? `${fmtVis(item.rowDeltaVis)} VIs` : fmtSigned(item.rowDelta),
+    deltaClass: deltaClass(vi ? item.rowDeltaVis : item.rowDelta),
+    breakdown: vi ? `${fmtSigned(item.rowDeltaFrames)} · lag ${fmtVis(visit.d_lag_vis)} VIs` : item.breakdown.split(' = ')[0],
+    cumBeforeLabel: vi ? `${fmtVis(item.cumVisBefore)} VIs` : fmtSigned(item.cumBefore),
+    cumAfterLabel: vi ? `${fmtVis(item.cumVisAfter)} VIs` : fmtSigned(item.cumAfter),
+    totalLabel: vi ? viTotal : framesTotal,
+    summary: data.vi_summary ? `${framesTotal} (${viTotal})` : framesTotal,
+    countdownSec: Math.ceil((playback.remaining || 0) / 1000),
+    paused: !playback.deadline,
+    onToggleHold: () => {
+      const now = performance.now();
+      setPlayback(playback.deadline
+        ? { ...playback, deadline: null, remaining: Math.max(1, playback.deadline - now) }
+        : { ...playback, deadline: now + playback.remaining });
+    },
+    onSeek: () => play(playback.index),
+    onPrev: () => play(playback.index - 1),
+    onNext: () => play(playback.index + 1),
+    onStop: stop,
+    isComplete: playback.complete,
+    onRestart: restart,
+  };
+  return { queue, item, hud, stop, restart, finish, requested: true };
+}
 
 function visitTooltip(star) {
   const start = star.jp.load_frame == null ? 'Previous segment end' : 'Spawn';
@@ -135,7 +209,7 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
   const [pairMeta, setPairMeta] = useState(null);
   const [loadingPair, setLoadingPair] = useState(false);
   const [error, setError] = useState(null);
-  const [stored, setStored] = useState([]);
+  const [stored, setStored] = useState(null);
   const [romRevision, setRomRevision] = useState(0);
   const [askRom, setAskRom] = useState(null);
 
@@ -152,14 +226,16 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
   const [poolOpen, setPoolOpen] = useState(initialState.poolOpen !== false);
   const [visitKey, setVisitKey] = useState(initialState.visitKey || '');
 
+  const { queue, item, hud, stop, restart, finish, requested } = useAutoplay(data, metric, initialState.autoplay);
   const [dualState, setDualState] = useState(() =>
-    initialState.starKey
+    initialState.starKey && !initialState.autoplay
       ? { starKey: initialState.starKey, pair: initialState.pair || 'jp-us', unmergedId: initialState.unmergedId || null }
       : null,
   );
   const [dualSpeed, setDualSpeed] = useState(initialState.speed || 1);
   const [lags, setLags] = useState({ left: null, right: null });
   const dualAnchorRef = useRef(null);
+  const pageRef = useRef(null);
 
   const syncMode = effectiveSync({ metric, sync: syncPref });
 
@@ -186,6 +262,7 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
       left: leftRunId,
       right: rightRunId,
       metric,
+      autoplay: requested,
       sync: syncPref,
       query,
       sortBy,
@@ -194,13 +271,13 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
       viSortDir,
       changedOnly,
       poolOpen,
-      visitKey,
-      starKey: dualState?.starKey || '',
+      visitKey: item?.visit?.visit || visitKey,
+      starKey: item?.starKey || dualState?.starKey || '',
       pair: dualState?.pair || 'jp-us',
       unmergedId: dualState?.unmergedId || '',
       speed: dualSpeed,
     }),
-    [leftRunId, rightRunId, metric, syncPref, query, sortBy, sortDir, viSortBy, viSortDir, changedOnly, poolOpen, visitKey, dualState, dualSpeed],
+    [leftRunId, rightRunId, metric, requested, item, syncPref, query, sortBy, sortDir, viSortBy, viSortDir, changedOnly, poolOpen, visitKey, dualState, dualSpeed],
   );
 
   const onStateChangeRef = useRef(onStateChange);
@@ -212,7 +289,7 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
   const handleOpenSolo = useCallback(
     (opts) => {
       saveDeltaScroll(window.scrollY);
-      onOpenSolo({ ...opts, deltaState: currentDeltaState });
+      onOpenSolo({ ...opts, deltaState: { ...currentDeltaState, autoplay: false } });
     },
     [onOpenSolo, currentDeltaState],
   );
@@ -252,6 +329,7 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
   const selectRunPair = useCallback(
     (nextLeft, nextRight, nextMetric) => {
       if (!manifest) return;
+      stop();
       const norm = normalizeRunPair(manifest, nextLeft, nextRight);
       setLeftRunId(norm.left);
       setRightRunId(norm.right);
@@ -259,8 +337,13 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
       setVisitKey('');
       setDualState((prev) => (prev ? { ...prev, pair: 'jp-us', unmergedId: null } : null));
     },
-    [manifest],
+    [manifest, stop],
   );
+
+  const changeMetric = (next) => {
+    if (metric !== next) stop();
+    setMetric(next);
+  };
 
   const handleLeftSelect = (v) => (v === rightRunId ? selectRunPair(v, leftRunId) : selectRunPair(v, rightRunId));
   const handleRightSelect = (v) => (v === leftRunId ? selectRunPair(rightRunId, v) : selectRunPair(leftRunId, v));
@@ -276,7 +359,7 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
     setRomRevision((r) => r + 1);
     return version;
   }, []);
-  const romCtxValue = useMemo(() => ({ stored, add: addRomFile }), [stored, addRomFile]);
+  const romCtxValue = useMemo(() => ({ stored: stored || [], add: addRomFile }), [stored, addRomFile]);
 
   // ---- pair dataset (cached, lossless Left<->Right flip) ----
   useEffect(() => {
@@ -345,6 +428,7 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
   const rightShort = rightMeta?.short || rightRun?.short || 'Right';
   const isSameRom = Boolean(leftMeta && rightMeta && leftMeta.rom === rightMeta.rom);
   const requiredVersions = useMemo(() => [...new Set([leftMeta?.rom, rightMeta?.rom].filter(Boolean))], [leftMeta, rightMeta]);
+  const missingRom = item && stored && requiredVersions.find((v) => !stored.includes(v));
 
   const unmergedById = useMemo(() => {
     const m = {};
@@ -360,12 +444,13 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
 
   const openDual = useCallback((starKey, pair = 'jp-us', unmergedId = null) => {
     if (!starKey) return;
+    stop();
     setDualState({ starKey, pair, unmergedId });
     requestAnimationFrame(() => dualAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-  }, []);
+  }, [stop]);
 
   // ---- VI lag maps for VI-paced sync (only fetched once the dual player is open) ----
-  const activeDualStar = dualState ? starByKey[dualState.starKey] : null;
+  const activeDualStar = starByKey[item?.starKey || dualState?.starKey];
   const needLags = Boolean(activeDualStar || metric === 'vi');
   useEffect(() => {
     if (!needLags || !leftMeta || !rightMeta) return undefined;
@@ -381,17 +466,21 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
       return lagCacheRef.current[run.vi_json];
     };
     Promise.all([load(leftMeta), load(rightMeta)]).then(([l, r]) => {
-      if (!cancelled) setLags({ left: l, right: r });
+      if (!cancelled) setLags({ left: l, right: r, leftMeta, rightMeta });
     });
     return () => {
       cancelled = true;
     };
   }, [needLags, leftMeta, rightMeta]);
 
+  // Temporarily reveal all rows, preserving the user's filters for when they stop.
+  const tableQuery = item ? '' : query;
+  const onlyChanged = !item && changedOnly;
+
   // ---- frames metric ----
   const filteredStars = useMemo(() => {
     if (!data?.stars) return [];
-    const q = query.trim().toLowerCase();
+    const q = tableQuery.trim().toLowerCase();
     let list = data.stars;
     if (q) {
       list = list.filter((s) =>
@@ -430,7 +519,7 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
       } else cmp = (keyFns[sortBy] || keyFns.index)(a) - (keyFns[sortBy] || keyFns.index)(b);
       return cmp !== 0 ? cmp * dir : a.index - b.index;
     });
-  }, [data, query, sortBy, sortDir, unmergedById]);
+  }, [data, tableQuery, sortBy, sortDir, unmergedById]);
 
   const defaultStarKey = data?.default_star || pairMeta?.default_star || data?.stars?.[0]?.key || '';
   const featuredStar = starByKey[defaultStarKey] || data?.stars?.[0] || null;
@@ -440,28 +529,54 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
   const visits = useMemo(() => data?.visits_vi || [], [data]);
   const hasVi = visits.length > 0;
   const viRows = useMemo(
-    () => sortVisits(visits, { sortBy: viSortBy, sortDir: viSortDir, query, changedOnly }),
-    [visits, viSortBy, viSortDir, query, changedOnly],
+    () => sortVisits(visits, { sortBy: viSortBy, sortDir: viSortDir, query: tableQuery, changedOnly: onlyChanged }),
+    [visits, viSortBy, viSortDir, tableQuery, onlyChanged],
   );
-  const selectedVisitId = visitKey || data?.default_vi_visit || pairMeta?.default_vi_visit || '';
+  const selectedVisitId = item?.visit?.visit || visitKey || data?.default_vi_visit || pairMeta?.default_vi_visit || '';
   const selectedVisit = visits.find((v) => v.visit === selectedVisitId) || null;
-  const selectVisit = useCallback((v) => setVisitKey(v.visit), []);
+  const selectVisit = useCallback((v) => {
+    stop();
+    setVisitKey(v.visit);
+  }, [stop]);
   const watchVisit = useCallback(
     (v) => {
-      setVisitKey(v.visit);
+      selectVisit(v);
       if (v.primary_star_key) {
         setSyncPref('');
         openDual(v.primary_star_key, 'jp-us', null);
       }
     },
-    [openDual],
+    [openDual, selectVisit],
   );
   const vs = data?.vi_summary;
   const grandDelta = data?.summary?.grand_star_delta;
+  const lagsReady = lags.leftMeta === leftMeta && lags.rightMeta === rightMeta;
+  const needViClock = item && metric === 'vi' && (!lagsReady || !lags.left || !lags.right);
+  const showingClip = item && stored && !missingRom && !needViClock;
+
+  useEffect(() => {
+    if (!showingClip) return;
+    const page = pageRef.current;
+    const header = page.querySelector('.delta-topbar');
+    const alignStage = () => {
+      const offset = getComputedStyle(header).position === 'sticky' ? header.offsetHeight : 0;
+      window.scrollBy(0, dualAnchorRef.current.getBoundingClientRect().top - offset - 8);
+      // Scroll the table independently so the stage stays in view.
+      const row = page.querySelector('.stars-section .row-selected');
+      const wrap = row?.closest('.delta-table-wrap');
+      if (wrap) {
+        const inset = wrap.querySelector('thead').offsetHeight;
+        wrap.scrollTop += row.getBoundingClientRect().top - wrap.getBoundingClientRect().top - inset - 2;
+      }
+    };
+    alignStage();
+    window.addEventListener('resize', alignStage);
+    return () => window.removeEventListener('resize', alignStage);
+  }, [item, showingClip, hud?.restartId, filteredStars, viRows]);
 
   return (
     <RomContext.Provider value={romCtxValue}>
-      <div className="delta-page">
+      <div ref={pageRef} className={`delta-page${showingClip ? ' showcasing' : ''}`}>
         <header className="delta-topbar">
           <ModeSwitch mode="compare" onWatch={onBack} />
           <div className="delta-topbar-title">
@@ -475,7 +590,7 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
           <span className="spacer" />
           <div className="delta-rom-pills" data-testid="delta-rom-pills">
             {requiredVersions.map((v) =>
-              stored.includes(v) ? (
+              stored?.includes(v) ? (
                 <span key={v} className={`rom-pill ok ver-${v}`} title={`${VERSION_NAME[v]} stored`}>
                   {VERSION_LABEL[v]} ✓
                 </span>
@@ -548,12 +663,12 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
                 </select>
               </label>
               <div className="seg-group metric-toggle" role="group" aria-label="Metric">
-                <button className={`seg-btn${metric === 'frames' ? ' active' : ''}`} onClick={() => setMetric('frames')} data-testid="metric-frames-btn">
+                <button className={`seg-btn${metric === 'frames' ? ' active' : ''}`} onClick={() => changeMetric('frames')} data-testid="metric-frames-btn">
                   Input Frames
                 </button>
                 <button
                   className={`seg-btn${metric === 'vi' ? ' active' : ''}`}
-                  onClick={() => setMetric('vi')}
+                  onClick={() => changeMetric('vi')}
                   disabled={data && !hasVi}
                   title={data && !hasVi ? 'No deterministic VI data for this pair' : 'Deterministic real-N64 VIs per visit'}
                   data-testid="metric-vi-btn"
@@ -561,6 +676,18 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
                   VI Estimate
                 </button>
               </div>
+              <button
+                className="primary autoplay-launch"
+                data-testid="autoplay-all"
+                disabled={!queue.length || loadingPair || Boolean(error)}
+                title={queue.length ? 'Play every change in run order' : 'No changes for this metric'}
+                onClick={() => {
+                  setDualState(null);
+                  restart();
+                }}
+              >
+                ▶ Autoplay All Deltas ({queue.length})
+              </button>
             </div>
           </section>
 
@@ -725,18 +852,28 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
               )}
 
               <div ref={dualAnchorRef}>
-                {activeDualStar ? (
+                {needViClock ? (
+                  <div className="dual-launcher-bar">
+                    {lagsReady ? 'VI clocks unavailable. Reload the comparison to retry.' : 'Loading VI clocks…'}
+                    <button onClick={stop}>Stop Autoplay</button>
+                  </div>
+                ) : activeDualStar && (!item || showingClip) ? (
                   <DualPlayer
+                    key={item ? 'showcase' : 'manual'}
                     data={data}
                     star={activeDualStar}
-                    initialPair={dualState.pair}
-                    initialUnmergedId={dualState.unmergedId}
+                    initialPair={dualState?.pair}
+                    initialUnmergedId={dualState?.unmergedId}
+                    autoStart={Boolean(item)}
+                    onSegmentFinished={finish}
+                    autoplayHud={hud}
+                    customRange={item?.customRange}
                     initialSpeed={dualSpeed}
-                    storedRoms={stored}
+                    storedRoms={stored || []}
                     romRevision={romRevision}
                     leftLag={lags.left}
                     rightLag={lags.right}
-                    syncMode={syncMode}
+                    syncMode={item ? metric : syncMode}
                     onSyncModeChange={(m) => setSyncPref(m === metric ? '' : m)}
                     onRequestAddRom={(v) => setAskRom(v)}
                     onOpenSolo={handleOpenSolo}
@@ -773,13 +910,19 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
                   type="search"
                   className="delta-search"
                   placeholder={metric === 'vi' ? 'Filter visit, course or star (e.g. V029, DDD, HMC)…' : 'Filter course or star (e.g. RR, BBH, BoB, TTC)…'}
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
+                  value={tableQuery}
+                  onChange={(e) => {
+                    stop();
+                    setQuery(e.target.value);
+                  }}
                   aria-label="Filter"
                 />
                 {metric === 'vi' && (
                   <label className="small muted changed-only">
-                    <input type="checkbox" checked={changedOnly} onChange={(e) => setChangedOnly(e.target.checked)} data-testid="vi-changed-only" /> Only changed visits
+                    <input type="checkbox" checked={onlyChanged} onChange={(e) => {
+                      stop();
+                      setChangedOnly(e.target.checked);
+                    }} data-testid="vi-changed-only" /> Only changed visits
                   </label>
                 )}
                 {metric === 'frames' && (sortBy !== 'index' || sortDir !== 'asc') && (
@@ -807,6 +950,7 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
                     <span className="small muted mono">Generated {data.generated_at}</span>
                   </div>
                   <ViVisitTable
+                    nowPlaying={showingClip && !hud.isComplete}
                     rows={viRows}
                     total={visits.length}
                     selected={selectedVisit?.visit}
@@ -849,7 +993,7 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
                           const divTags = summarizeDivergence(s.divergence);
                           const unmList = (s.unmerged_ids || []).map((id) => unmergedById[id]).filter(Boolean);
                           const primaryUnm = unmList[0] || null;
-                          const isSelected = dualState ? dualState.starKey === s.key : s.key === defaultStarKey;
+                          const isSelected = s.key === (activeDualStar?.key || defaultStarKey);
                           const noDlg = s.delta.no_dialog ?? s.delta.gp;
                           const verDelta = s.delta.version ?? 0;
                           const optDelta = s.delta.optimised ?? s.delta.gp;
@@ -858,6 +1002,9 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
                             <tr
                               key={s.key}
                               data-star-key={s.key}
+                              onClick={(e) => {
+                                if (!e.target.closest('button')) openDual(s.key);
+                              }}
                               className={[isSelected && 'row-selected', s.is_grand_star && 'row-grand', isHot && 'row-hot'].filter(Boolean).join(' ')}
                             >
                               <td className="num mono muted">{s.is_grand_star ? '★121' : s.index}</td>
@@ -865,6 +1012,7 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
                                 <div className="star-cell-main">
                                   <span className="course-tag mono">{s.course}</span>
                                   <b>{s.star_label}</b>
+                                  {isSelected && showingClip && !hud.isComplete && <span className="now-playing">NOW PLAYING</span>}
                                 </div>
                                 <div className="small muted mono">
                                   {s.key} · L{s.level}A{s.area}
@@ -1056,7 +1204,9 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
           )}
         </main>
 
-        {askRom && <RomDialog version={askRom} onCancel={() => setAskRom(null)} onDone={() => setAskRom(null)} />}
+        {missingRom ? (
+          <RomDialog key={missingRom} version={missingRom} onCancel={stop} onDone={() => {}} />
+        ) : askRom && <RomDialog version={askRom} onCancel={() => setAskRom(null)} onDone={() => setAskRom(null)} />}
       </div>
     </RomContext.Provider>
   );

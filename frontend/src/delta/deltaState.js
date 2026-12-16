@@ -328,6 +328,72 @@ export function resolveVisitParam(visitParam, visits) {
   return visits.find((v) => v.idx === idx)?.visit || '';
 }
 
+function clipRange(startA, endA, startB, endB, label) {
+  return {
+    startA, endA, startB, endB, label,
+    safeLandA: Math.max(0, startA - 30),
+    safeLandB: Math.max(0, startB - 30),
+  };
+}
+
+function frameBreakdown(delta, total) {
+  const parts = [];
+  const signed = (n) => `${n > 0 ? '+' : ''}${n}f`;
+  const add = (label, n) => {
+    if (n) parts.push(`${label} ${signed(n)}`);
+  };
+  if (delta.exit && delta.gp_star) {
+    add('grab', delta.gp_star);
+    add('exit', delta.exit);
+  } else {
+    add('visit', delta.gp);
+  }
+  add('selector', delta.sel);
+  add('hub', delta.hub);
+  return parts.join(' · ') + (parts.length > 1 ? ` = ${signed(total)}` : '');
+}
+
+/** Published run order is independent of table sorting, filtering and the selected star. */
+export function buildAutoplayQueue(data, metric) {
+  const queue = [];
+  let cumulative = 0;
+  if (metric === 'vi') {
+    for (const visit of data?.visits_vi || []) {
+      const rowDeltaVis = visit.d_vis || 0;
+      const rowDeltaFrames = visit.d_frames || 0;
+      if (!rowDeltaVis && !rowDeltaFrames) continue;
+      const { left, right } = visit;
+      const cumVisBefore = cumulative;
+      cumulative += rowDeltaVis;
+      queue.push({
+        visit, starKey: visit.primary_star_key, mode: 'vi',
+        rowDeltaVis, rowDeltaFrames, cumVisBefore, cumVisAfter: cumulative,
+        // VI visits can span multiple stars and include lag outside the star's gameplay.
+        customRange: clipRange(left.start_frame, left.end_frame, right.start_frame, right.end_frame, visit.visit),
+      });
+    }
+    return queue;
+  }
+
+  for (const star of data?.stars || []) {
+    const { delta, jp, us } = star;
+    const mode = delta.gp || delta.sel ? 'visit' : 'hub';
+    if (mode === 'hub' && !delta.hub) continue;
+    const rowDelta = (delta.gp || 0) + (delta.sel || 0) + (delta.hub || 0);
+    const cumBefore = cumulative;
+    cumulative += rowDelta;
+    queue.push({
+      star, starKey: star.key, mode, rowDelta, cumBefore, cumAfter: cumulative,
+      breakdown: frameBreakdown(delta, rowDelta),
+      // Derive each previous endpoint independently. Cross-ROM star orders can differ.
+      customRange: mode === 'hub'
+        ? clipRange(jp.load_frame - jp.hub, jp.load_frame, us.load_frame - us.hub, us.load_frame, 'Castle hub')
+        : null,
+    });
+  }
+  return queue;
+}
+
 /** Sort + filter per-visit VI rows. */
 export function sortVisits(visits, { sortBy = 'abs', sortDir, query = '', changedOnly = false } = {}) {
   const dir = (sortDir || DEFAULT_VI_SORT_DIR[sortBy] || 'asc') === 'asc' ? 1 : -1;
@@ -402,6 +468,7 @@ export function readDeltaState(q) {
     left,
     right,
     metric: VALID_METRICS.has(metricRaw) ? metricRaw : '',
+    autoplay: q.get('autoplay') === '1',
     query: q.get('q') || '',
     sortBy,
     sortDir,
@@ -423,10 +490,11 @@ export const effectiveMetric = (s) => (VALID_METRICS.has(s?.metric) ? s.metric :
 export const effectiveSync = (s) => (s?.sync === 'vi' || s?.sync === 'frames' ? s.sync : effectiveMetric(s));
 
 /** Serialize Compare state to clean URL query params (omitting defaults). */
-export function deltaStateToQuery(s = {}) {
+export function writeDeltaState(s = {}) {
   const out = { compare: s.left && s.right ? `${s.left},${s.right}` : '' };
   const metric = effectiveMetric(s);
   if (metric !== 'frames') out.metric = metric;
+  if (s.autoplay) out.autoplay = '1';
   if (s.sync && s.sync !== metric) out.sync = s.sync;
   if (s.query) out.q = s.query;
   const sortBy = s.sortBy && VALID_SORTS.has(s.sortBy) ? s.sortBy : 'index';
@@ -452,6 +520,8 @@ export function deltaStateToQuery(s = {}) {
   }
   return out;
 }
+
+export { writeDeltaState as deltaStateToQuery };
 
 /** `?run=<id>&start=<F>` deep link -> { runId, start }. */
 export function readRunLink(q) {

@@ -136,7 +136,7 @@ function ViSortTh({ label, colKey, sortBy, sortDir, onSort, num = false, title }
 }
 
 /** Per-visit deterministic VI comparison table. */
-export function ViVisitTable({ rows, total, selected, onSelect, onWatch, sortBy, sortDir, onSort, leftShort, rightShort }) {
+export function ViVisitTable({ rows, total, selected, nowPlaying, onSelect, onWatch, sortBy, sortDir, onSort, leftShort, rightShort }) {
   return (
     <div className="delta-table-wrap">
       <table className="delta-table vi-table" data-testid="vi-visit-table">
@@ -156,7 +156,14 @@ export function ViVisitTable({ rows, total, selected, onSelect, onWatch, sortBy,
         </thead>
         <tbody>
           {rows.map((v) => (
-            <tr key={v.visit} data-visit={v.visit} className={[v.visit === selected && 'row-selected', v.d_vis !== 0 && 'row-hot'].filter(Boolean).join(' ')}>
+            <tr
+              key={v.visit}
+              data-visit={v.visit}
+              className={[v.visit === selected && 'row-selected', v.d_vis !== 0 && 'row-hot'].filter(Boolean).join(' ')}
+              onClick={(e) => {
+                if (!e.target.closest('button')) onSelect(v);
+              }}
+            >
               <td className="mono">
                 <button className="link mono" onClick={() => onSelect(v)} title="Select this visit">
                   {v.visit}
@@ -164,6 +171,7 @@ export function ViVisitTable({ rows, total, selected, onSelect, onWatch, sortBy,
               </td>
               <td>
                 <span className="course-tag mono">{v.course}</span>
+                {nowPlaying && v.visit === selected && <span className="now-playing">NOW PLAYING</span>}
                 {v.is_100c && <span className="small muted"> 100c</span>}
                 {v.star_keys?.length > 0 && <div className="small muted mono">{v.star_keys.join(', ')}</div>}
               </td>

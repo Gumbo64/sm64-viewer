@@ -155,6 +155,73 @@ function DivergenceBar({ div, currentRel, cachedFrac, onSeekRel }) {
   );
 }
 
+function AutoplayHud({ hud, liveDelta, viMode, finished, seeking, label }) {
+  // The two iframe acknowledgements arrive separately. Keep the last paired
+  // reading until both clocks represent the same master tick.
+  const lastDelta = useRef(0);
+  useEffect(() => {
+    if (seeking) lastDelta.current = 0;
+    else if (liveDelta != null) lastDelta.current = liveDelta;
+  }, [seeking, liveDelta]);
+  const delta = liveDelta ?? lastDelta.current;
+  const unit = viMode ? ' VIs' : 'f';
+  const live = `${delta >= 0 ? '+' : ''}${delta}${unit}`;
+  const result = delta === 0
+    ? 'Both finish together'
+    : `${delta < 0 ? 'Left' : 'Right'} finishes ${Math.abs(delta)}${unit} ahead`;
+  return (
+    <div className="autoplay-hud" data-testid="autoplay-hud">
+      <div className="autoplay-heading">
+        <h2 aria-live="polite">
+          <strong>Autoplay {hud.index} / {hud.total}</strong> · {hud.title}
+        </h2>
+        {!hud.isComplete && (
+          <div className="autoplay-controls">
+            <button onClick={hud.onPrev} disabled={hud.index === 1}>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h2v12H2zM14 2v12L5 8z" /></svg>
+              Prev
+            </button>
+            <button onClick={hud.onNext} disabled={hud.index === hud.total}>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12 2h2v12h-2zM2 2v12l9-6z" /></svg>
+              Next
+            </button>
+            <button onClick={hud.onStop}>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="1" /></svg>
+              Stop Autoplay
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="autoplay-stats">
+        <div className="autoplay-row">
+          <b className={`delta-chip mono ${hud.deltaClass}`}>{hud.rowDeltaLabel}</b>
+          <span className="small">{hud.breakdown}</span>
+        </div>
+        <div className="autoplay-live" data-testid="autoplay-live">
+          <b className="mono">Live Δ: {seeking ? '—' : live}</b>
+          <span className="small">{seeking ? 'Seeking both runs…' : finished ? result : `${label} · Left − Right`}</span>
+        </div>
+        <div className="autoplay-cumulative">
+          <b>Cumulative: <span className="mono">{hud.cumBeforeLabel} → {hud.cumAfterLabel}</span></b>
+          <span className="small">(Total {hud.totalLabel})</span>
+        </div>
+        {hud.countdownSec > 0 && (
+          <button className="autoplay-countdown" onClick={hud.onToggleHold}>
+            {hud.paused ? '▶ Resume countdown' : `❚❚ Next clip in ${hud.countdownSec}s…`}
+          </button>
+        )}
+      </div>
+      {hud.isComplete && (
+        <div className="autoplay-complete" role="status">
+          <b>Showcase Complete · Total {hud.summary}</b>
+          <button className="primary" onClick={hud.onRestart}>↻ Replay All</button>
+          <button onClick={hud.onStop}>Done</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * Side-by-side dual WASM player with:
  * - Sequential boot handshake (zero IndexedDB ROM race),
@@ -168,6 +235,10 @@ export default function DualPlayer({
   initialPair = 'jp-us',
   initialUnmergedId = null,
   initialSpeed = 1,
+  autoStart = false,
+  onSegmentFinished,
+  customRange,
+  autoplayHud,
   storedRoms,
   romRevision,
   leftLag = null,
@@ -277,7 +348,18 @@ export default function DualPlayer({
       };
     }
 
-    const div = star.divergence;
+    // Star divergence samples and pins use spawn-relative time and don't apply
+    // to custom intervals. Both kinds of clip use the same lockstep transport.
+    const div = customRange ? {
+      align_a: customRange.startA,
+      align_b: customRange.startB,
+      safe_land_a: customRange.safeLandA,
+      safe_land_b: customRange.safeLandB,
+      len_a: customRange.endA - customRange.startA,
+      len_b: customRange.endB - customRange.startB,
+      visit_len: Math.max(customRange.endA - customRange.startA, customRange.endB - customRange.startB),
+      events: [],
+    } : star.divergence;
     return {
       pair: 'jp-us',
       div,
@@ -302,7 +384,7 @@ export default function DualPlayer({
         starFrame: star.us.star_frame,
       },
     };
-  }, [star, pair, activeUnmerged, leftRun, rightRun, leftShort, rightShort]);
+  }, [star, pair, activeUnmerged, leftRun, rightRun, leftShort, rightShort, customRange]);
 
   const leftIframeRef = useRef(null);
   const rightIframeRef = useRef(null);
@@ -403,6 +485,9 @@ export default function DualPlayer({
   // Master clock position (input frames, or real VIs in VI-paced mode) during stepping / seeking
   const posRef = useRef(0);
   const barrierRef = useRef(null); // { pos, leftTarget, rightTarget, playAfter } | null
+  const finishedRef = useRef(false);
+  const onFinishedRef = useRef(onSegmentFinished);
+  onFinishedRef.current = onSegmentFinished;
 
   leftStateRef.current = leftState;
   rightStateRef.current = rightState;
@@ -456,6 +541,8 @@ export default function DualPlayer({
       if (e.origin !== window.location.origin) return;
       const m = e.data;
       if (!m || typeof m.type !== 'string' || !m.type.startsWith('sm64-embed-')) return;
+      const source = m.slot === 'left' ? leftIframeRef : rightIframeRef;
+      if (e.source !== source.current?.contentWindow) return;
 
       if (m.slot === 'left') {
         if (m.type === 'sm64-embed-ready') setLeftStatus('ready');
@@ -480,6 +567,7 @@ export default function DualPlayer({
   useEffect(() => {
     const b = barrierRef.current;
     if (!b) return;
+    if (autoStart && (leftStatus !== 'ready' || rightStatus !== 'ready')) return;
     const leftDone =
       leftStatus === 'missing-rom' ||
       leftStatus === 'error' ||
@@ -496,7 +584,7 @@ export default function DualPlayer({
         setIsPlaying(true);
       }
     }
-  }, [leftState, rightState, leftStatus, rightStatus]);
+  }, [leftState, rightState, leftStatus, rightStatus, autoStart, barrierActive]);
 
   // Single Parent-Driven Master Clock: input-frame lockstep (0-frame L/R drift at every speed),
   // or VI-paced real-time sync (both panes advance by their own measured per-frame vi_delta).
@@ -545,6 +633,12 @@ export default function DualPlayer({
 
       if (posRef.current >= pMax) {
         setIsPlaying(false);
+        const end = rels(pMax);
+        if (!finishedRef.current && lReady && rReady &&
+            lSt?.frame === cfg.left.alignFrame + end.l && rSt?.frame === cfg.right.alignFrame + end.r) {
+          finishedRef.current = true;
+          onFinishedRef.current?.();
+        }
         return;
       }
 
@@ -598,44 +692,44 @@ export default function DualPlayer({
 
   // When switching stars while the SAME two iframes stay mounted, seek them to the new visit!
   const lastStarSeekKeyRef = useRef('');
+  const pendingSeekRef = useRef(new Set());
+  const restartId = autoplayHud?.restartId;
   useEffect(() => {
     if (!config) return;
-    const seekKey = `${star.key}::${config.pair}::${activeUnmerged?.id || ''}`;
-    if (lastStarSeekKeyRef.current === seekKey) return;
-    lastStarSeekKeyRef.current = seekKey;
-    setActiveEventIdx(null);
-    setIsPlaying(false);
-    setLeftPrewarm(null);
-    setRightPrewarm(null);
-    posRef.current = 0;
-    barrierRef.current = {
-      pos: 0,
-      leftTarget: config.left.alignFrame,
-      rightTarget: config.right.alignFrame,
-      playAfter: false,
-    };
-    setBarrierActive(true);
-    if (leftStatus === 'ready') {
-      sendCmd('left', {
+    const seekKey = [star.key, config.pair, activeUnmerged?.id, config.left.alignFrame,
+      config.right.alignFrame, leftLen, rightLen, autoStart, restartId].join(':');
+    if (lastStarSeekKeyRef.current !== seekKey) {
+      // The first clip is already in the iframe URLs. If a skip happens while
+      // booting, dispatch the newest targets as each pane becomes ready.
+      if (lastStarSeekKeyRef.current) pendingSeekRef.current = new Set(['left', 'right']);
+      lastStarSeekKeyRef.current = seekKey;
+      finishedRef.current = false;
+      setActiveEventIdx(null);
+      setIsPlaying(false);
+      setLeftPrewarm(null);
+      setRightPrewarm(null);
+      posRef.current = 0;
+      barrierRef.current = {
+        pos: 0,
+        leftTarget: config.left.alignFrame,
+        rightTarget: config.right.alignFrame,
+        playAfter: autoStart,
+      };
+      setBarrierActive(true);
+    }
+    for (const [slot, status, len] of [['left', leftStatus, leftLen], ['right', rightStatus, rightLen]]) {
+      if (status !== 'ready' || !pendingSeekRef.current.delete(slot)) continue;
+      const side = config[slot];
+      sendCmd(slot, {
         cmd: 'seek',
-        frame: config.left.alignFrame,
-        safeLand: config.left.safeLand,
-        visitStart: config.left.alignFrame,
-        visitEnd: config.left.alignFrame + leftLen,
+        frame: side.alignFrame,
+        safeLand: side.safeLand,
+        visitStart: side.alignFrame,
+        visitEnd: side.alignFrame + len,
         playAfter: false,
       });
     }
-    if (rightStatus === 'ready') {
-      sendCmd('right', {
-        cmd: 'seek',
-        frame: config.right.alignFrame,
-        safeLand: config.right.safeLand,
-        visitStart: config.right.alignFrame,
-        visitEnd: config.right.alignFrame + rightLen,
-        playAfter: false,
-      });
-    }
-  }, [star?.key, config, activeUnmerged?.id, leftLen, rightLen, leftStatus, rightStatus, sendCmd]);
+  }, [star?.key, config, activeUnmerged?.id, leftLen, rightLen, leftStatus, rightStatus, sendCmd, autoStart, restartId]);
 
   if (!config) return null;
 
@@ -644,15 +738,14 @@ export default function DualPlayer({
   const rightRel = rightState ? rightState.frame - config.right.alignFrame : 0;
   const currentRel = Math.max(0, Math.min(visitLen, Math.max(leftRel, rightRel)));
   // Master clock position shown on the scrubber (VIs in VI-paced mode).
-  const currentPos = viMode
-    ? Math.max(
-        leftState ? viClock.cumL[Math.max(0, Math.min(leftLen, leftRel))] : 0,
-        rightState ? viClock.cumR[Math.max(0, Math.min(rightLen, rightRel))] : 0,
-      )
-    : currentRel;
+  const leftPos = viMode ? viClock.cumL[Math.max(0, Math.min(leftLen, leftRel))] : leftRel;
+  const rightPos = viMode ? viClock.cumR[Math.max(0, Math.min(rightLen, rightRel))] : rightRel;
+  const currentPos = viMode ? Math.max(leftPos, rightPos) : currentRel;
 
   const anySeeking = Boolean(leftState?.seeking || rightState?.seeking || barrierActive);
-  const anyReady = leftStatus === 'ready' || rightStatus === 'ready';
+  const anyReady = autoStart
+    ? leftStatus === 'ready' && rightStatus === 'ready' && !barrierActive
+    : leftStatus === 'ready' || rightStatus === 'ready';
 
   // Compute cached timeline save-state coverage across ready panes
   const leftCacheFrac =
@@ -681,6 +774,10 @@ export default function DualPlayer({
   const isDivergingNow = displayDist > 20 || isDialogDiverging;
 
   const seekBothPos = (pos, playAfter = false) => {
+    if (finishedRef.current) {
+      finishedRef.current = false;
+      autoplayHud?.onSeek?.();
+    }
     const clamped = Math.max(0, Math.min(posMax, Math.round(pos)));
     const rels = relsAt(clamped);
     const leftTarget = config.left.alignFrame + rels.l;
@@ -705,9 +802,13 @@ export default function DualPlayer({
   })();
 
   const togglePlay = () => {
-    if (isPlaying) {
+    if (autoplayHud?.countdownSec) {
+      autoplayHud.onToggleHold();
+    } else if (isPlaying) {
       setIsPlaying(false);
       sendCmd('all', { cmd: 'pause' });
+    } else if (autoplayHud && currentPos === posMax) {
+      seekBothPos(0, true);
     } else if (leftStatus === 'ready' && rightStatus === 'ready' && !inSync) {
       // Snap both panes onto the master clock before starting.
       seekBothPos(viMode ? currentPos : Math.min(leftRel, rightRel), true);
@@ -752,6 +853,19 @@ export default function DualPlayer({
     seekBothRel(leadRel, false);
   };
 
+  const startDrag = () => {
+    wasPlayingBeforeDragRef.current = isPlaying;
+    if (isPlaying) setIsPlaying(false);
+    if (autoplayHud?.countdownSec && !autoplayHud.paused) autoplayHud.onToggleHold();
+  };
+
+  const endDrag = (e) => {
+    const resume = wasPlayingBeforeDragRef.current;
+    wasPlayingBeforeDragRef.current = false;
+    setDragRel(null);
+    seekBothPos(Number(e.currentTarget.value), resume);
+  };
+
   const leftSrc = `${BASE}?embed=1&slot=left&m64=${encodeURIComponent(config.left.url)}&version=${config.left.version}&start=${leftInitStartRef.current.start}&land=${leftInitStartRef.current.land}&vstart=${leftInitStartRef.current.start}&vend=${leftInitStartRef.current.vend}&label=${encodeURIComponent(config.left.shortLabel)}`;
   const rightSrc = `${BASE}?embed=1&slot=right&m64=${encodeURIComponent(config.right.url)}&version=${config.right.version}&start=${rightInitStartRef.current.start}&land=${rightInitStartRef.current.land}&vstart=${rightInitStartRef.current.start}&vend=${rightInitStartRef.current.vend}&label=${encodeURIComponent(config.right.shortLabel)}`;
 
@@ -759,70 +873,80 @@ export default function DualPlayer({
 
   return (
     <section className={`dual-panel${isDivergingNow ? ' dual-diverging' : ''}`} aria-label="Side-by-side comparison player">
-      <div className="dual-head">
-        <div className="dual-title-group">
-          <span className="star-num-badge mono">
-            {star.is_grand_star ? 'GRAND ★' : `#${star.index}`}
-          </span>
-          <div>
-            <h2 className="dual-title">
-              {star.course}: {star.star_label}
-              <span className={`delta-chip mono ${gpDelta < 0 ? 'pos-fast' : gpDelta > 0 ? 'pos-slow' : 'pos-tie'}`}>
-                {fmtSigned(gpDelta)} visit
-              </span>
-            </h2>
-            <div className="small muted mono">
-              {config.left.shortLabel} ({VERSION_LABEL[config.left.version]}) vs {config.right.shortLabel} ({VERSION_LABEL[config.right.version]})
-              {' · '}Peak separation {div.max_pos_dist.toFixed(0)}u
-              {' · '}Diverged {div.diverged_frames}f / {visitLen}f
+      {autoplayHud ? (
+        <AutoplayHud
+          hud={autoplayHud}
+          liveDelta={inSync ? leftPos - rightPos : null}
+          viMode={viMode}
+          finished={leftRel === leftLen && rightRel === rightLen}
+          seeking={anySeeking || !anyReady}
+          label={customRange?.label || 'Visit'}
+        />
+      ) : (
+        <div className="dual-head">
+          <div className="dual-title-group">
+            <span className="star-num-badge mono">
+              {star.is_grand_star ? 'GRAND ★' : `#${star.index}`}
+            </span>
+            <div>
+              <h2 className="dual-title">
+                {star.course}: {star.star_label}
+                <span className={`delta-chip mono ${gpDelta < 0 ? 'pos-fast' : gpDelta > 0 ? 'pos-slow' : 'pos-tie'}`}>
+                  {fmtSigned(gpDelta)} visit
+                </span>
+              </h2>
+              <div className="small muted mono">
+                {config.left.shortLabel} ({VERSION_LABEL[config.left.version]}) vs {config.right.shortLabel} ({VERSION_LABEL[config.right.version]})
+                {' · '}{customRange?.label || `Peak separation ${div.max_pos_dist.toFixed(0)}u · Diverged ${div.diverged_frames}f / ${visitLen}f`}
+              </div>
             </div>
           </div>
-        </div>
 
-        <div className="dual-pair-controls">
-          <div className="seg-group" role="group" aria-label="Comparison pair">
-            <button
-              className={`seg-btn${pair === 'jp-us' ? ' active' : ''}`}
-              onClick={() => setPair('jp-us')}
-            >
-              {leftShort} vs {rightShort}
-            </button>
-            {activeUnmerged && (
-              <>
-                <button
-                  className={`seg-btn seg-unm${pair === 'unm-jp' ? ' active' : ''}`}
-                  onClick={() => setPair('unm-jp')}
-                >
-                  Unmerged ({activeUnmerged.save_frames}f) vs {leftShort}
-                </button>
-                <button
-                  className={`seg-btn seg-unm${pair === 'unm-us' ? ' active' : ''}`}
-                  onClick={() => setPair('unm-us')}
-                >
-                  Unmerged vs {rightShort}
-                </button>
-              </>
+          <div className="dual-pair-controls">
+            <div className="seg-group" role="group" aria-label="Comparison pair">
+              <button
+                className={`seg-btn${pair === 'jp-us' ? ' active' : ''}`}
+                onClick={() => setPair('jp-us')}
+              >
+                {leftShort} vs {rightShort}
+              </button>
+              {activeUnmerged && (
+                <>
+                  <button
+                    className={`seg-btn seg-unm${pair === 'unm-jp' ? ' active' : ''}`}
+                    onClick={() => setPair('unm-jp')}
+                  >
+                    Unmerged ({activeUnmerged.save_frames}f) vs {leftShort}
+                  </button>
+                  <button
+                    className={`seg-btn seg-unm${pair === 'unm-us' ? ' active' : ''}`}
+                    onClick={() => setPair('unm-us')}
+                  >
+                    Unmerged vs {rightShort}
+                  </button>
+                </>
+              )}
+            </div>
+            {starUnmerged.length > 1 && pair !== 'jp-us' && (
+              <select
+                className="small"
+                value={activeUnmerged?.id || ''}
+                onChange={(e) => setUnmId(e.target.value)}
+                aria-label="Choose unmerged candidate"
+              >
+                {starUnmerged.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.label} ({u.save_frames}f)
+                  </option>
+                ))}
+              </select>
             )}
+            <button className="ghost" onClick={onClose} title="Close side-by-side player">
+              ✕ Close
+            </button>
           </div>
-          {starUnmerged.length > 1 && pair !== 'jp-us' && (
-            <select
-              className="small"
-              value={activeUnmerged?.id || ''}
-              onChange={(e) => setUnmId(e.target.value)}
-              aria-label="Choose unmerged candidate"
-            >
-              {starUnmerged.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.label} ({u.save_frames}f)
-                </option>
-              ))}
-            </select>
-          )}
-          <button className="ghost" onClick={onClose} title="Close side-by-side player">
-            ✕ Close
-          </button>
         </div>
-      </div>
+      )}
 
       {/* Live Divergence Status Banner */}
       <div className={`live-div-banner${isDivergingNow ? ' active' : ''}`} data-testid="live-divergence-status">
@@ -857,7 +981,7 @@ export default function DualPlayer({
           </span>
         )}
         <span className="mono small muted">
-          Visit +{currentRel}f / {visitLen}f
+          {customRange?.label || 'Visit'} +{currentRel}f / {visitLen}f
           {leftState && ` · L f${leftState.frame.toLocaleString('en-US')}`}
           {rightState && ` · R f${rightState.frame.toLocaleString('en-US')}`}
         </span>
@@ -981,12 +1105,14 @@ export default function DualPlayer({
 
       {/* Divergence Sparkline + Synced Scrubber */}
       <div className="dual-timeline-block">
-        <DivergenceBar
-          div={div}
-          currentRel={currentRel}
-          cachedFrac={cachedFrac}
-          onSeekRel={(r) => seekBothRel(r, isPlaying)}
-        />
+        {!customRange && (
+          <DivergenceBar
+            div={div}
+            currentRel={currentRel}
+            cachedFrac={cachedFrac}
+            onSeekRel={(r) => seekBothRel(r, isPlaying)}
+          />
+        )}
         <input
           type="range"
           className="dual-scrubber"
@@ -994,29 +1120,11 @@ export default function DualPlayer({
           max={posMax}
           value={dragRel ?? currentPos}
           disabled={!anyReady}
-          onMouseDown={() => {
-            wasPlayingBeforeDragRef.current = isPlaying;
-            if (isPlaying) setIsPlaying(false);
-          }}
-          onTouchStart={() => {
-            wasPlayingBeforeDragRef.current = isPlaying;
-            if (isPlaying) setIsPlaying(false);
-          }}
+          onMouseDown={startDrag}
+          onTouchStart={startDrag}
           onChange={(e) => setDragRel(Number(e.target.value))}
-          onMouseUp={(e) => {
-            const v = Number(e.currentTarget.value);
-            const resume = wasPlayingBeforeDragRef.current;
-            wasPlayingBeforeDragRef.current = false;
-            setDragRel(null);
-            seekBothPos(v, resume);
-          }}
-          onTouchEnd={(e) => {
-            const v = Number(e.currentTarget.value);
-            const resume = wasPlayingBeforeDragRef.current;
-            wasPlayingBeforeDragRef.current = false;
-            setDragRel(null);
-            seekBothPos(v, resume);
-          }}
+          onMouseUp={endDrag}
+          onTouchEnd={endDrag}
           onKeyUp={(e) => {
             const v = Number(e.currentTarget.value);
             setDragRel(null);
@@ -1034,7 +1142,9 @@ export default function DualPlayer({
           disabled={!anyReady || anySeeking}
           data-testid="dual-play-btn"
         >
-          {isPlaying ? '❚❚ Pause Both' : '▶ Play Both'}
+          {autoplayHud?.countdownSec
+            ? autoplayHud.paused ? '▶ Resume Autoplay' : '❚❚ Pause Autoplay'
+            : isPlaying ? '❚❚ Pause Both' : '▶ Play Both'}
         </button>
         <button onClick={() => stepBoth(-1)} disabled={!anyReady || anySeeking} title="Step both back 1 frame">
           −1f
@@ -1043,7 +1153,7 @@ export default function DualPlayer({
           +1f
         </button>
         <button onClick={() => seekBothRel(0, false)} disabled={!anyReady} title="Return to the start of this visit">
-          ↺ Restart Visit
+          ↺ Restart {autoplayHud ? 'Clip' : 'Visit'}
         </button>
         <div className="seg-group" role="group" aria-label="Playback speed">
           {DUAL_SPEEDS.map((s) => (
@@ -1057,29 +1167,31 @@ export default function DualPlayer({
             </button>
           ))}
         </div>
-        <div className="seg-group" role="group" aria-label="Sync mode">
-          <button
-            className={`seg-btn${!viMode ? ' active' : ''}`}
-            onClick={() => onSyncModeChange?.('frames')}
-            title="Advance both panes together until each reaches its own visit end"
-            data-testid="sync-frames-btn"
-          >
-            Frame lockstep
-          </button>
-          <button
-            className={`seg-btn${viMode ? ' active' : ''}`}
-            onClick={() => onSyncModeChange?.('vi')}
-            disabled={!viClock}
-            title={
-              viClock
-                ? 'VI-paced real-time sync: each pane advances by its measured real-N64 vi_delta per frame (2, or 3+ on lag frames)'
-                : 'VI-paced sync needs deterministic vi_<id>.json lag maps for both runs (main pair only)'
-            }
-            data-testid="sync-vi-btn"
-          >
-            VI-paced
-          </button>
-        </div>
+        {!autoplayHud && (
+          <div className="seg-group" role="group" aria-label="Sync mode">
+            <button
+              className={`seg-btn${!viMode ? ' active' : ''}`}
+              onClick={() => onSyncModeChange?.('frames')}
+              title="Advance both panes together until each reaches its own visit end"
+              data-testid="sync-frames-btn"
+            >
+              Frame lockstep
+            </button>
+            <button
+              className={`seg-btn${viMode ? ' active' : ''}`}
+              onClick={() => onSyncModeChange?.('vi')}
+              disabled={!viClock}
+              title={
+                viClock
+                  ? 'VI-paced real-time sync: each pane advances by its measured real-N64 vi_delta per frame (2, or 3+ on lag frames)'
+                  : 'VI-paced sync needs deterministic vi_<id>.json lag maps for both runs (main pair only)'
+              }
+              data-testid="sync-vi-btn"
+            >
+              VI-paced
+            </button>
+          </div>
+        )}
         <span className="spacer" />
         {anyReady && Number.isFinite(cachedStatesCount) && (
           <span className="small muted mono" title="Dense 30-frame raw-delta save states cached along this visit timeline for instant bit-exact scrubbing">
@@ -1092,22 +1204,24 @@ export default function DualPlayer({
       </div>
 
       {/* Clickable Jump-to-Divergence Moments */}
-      <div className="div-events-bar" aria-label="Divergence moments">
-        <span className="small muted div-events-title">Jump to divergence (-30f lead-in):</span>
-        <div className="div-event-pills">
-          {div.events.map((ev, idx) => (
-            <button
-              key={`${ev.kind}-${ev.rel_frame}-${idx}`}
-              className={`div-pill sev-${ev.severity} kind-${ev.kind}${activeEventIdx === idx ? ' active' : ''}`}
-              onClick={() => jumpToEvent(ev, idx)}
-              disabled={!anyReady}
-              title={ev.detail}
-            >
-              <span aria-hidden="true">{EVENT_ICON[ev.kind] || '•'}</span> {ev.label}
-            </button>
-          ))}
+      {!customRange && (
+        <div className="div-events-bar" aria-label="Divergence moments">
+          <span className="small muted div-events-title">Jump to divergence (-30f lead-in):</span>
+          <div className="div-event-pills">
+            {div.events.map((ev, idx) => (
+              <button
+                key={`${ev.kind}-${ev.rel_frame}-${idx}`}
+                className={`div-pill sev-${ev.severity} kind-${ev.kind}${activeEventIdx === idx ? ' active' : ''}`}
+                onClick={() => jumpToEvent(ev, idx)}
+                disabled={!anyReady}
+                title={ev.detail}
+              >
+                <span aria-hidden="true">{EVENT_ICON[ev.kind] || '•'}</span> {ev.label}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </section>
   );
 }

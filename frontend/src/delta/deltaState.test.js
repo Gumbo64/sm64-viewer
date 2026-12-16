@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  buildAutoplayQueue,
   buildPresets,
   buildViClock,
   decodeLagMap,
@@ -26,6 +27,7 @@ import {
   sortVisits,
   validateManifest,
   viDelta,
+  writeDeltaState,
 } from './deltaState.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -136,6 +138,7 @@ test('readDeltaState: bare ?compare= gives clean defaults and round-trips', () =
     left: '',
     right: '',
     metric: '',
+    autoplay: false,
     query: '',
     sortBy: 'index',
     sortDir: 'asc',
@@ -160,6 +163,7 @@ test('?compare=<l>,<r>&metric=vi&visit=&star= round-trips every option', () => {
     left: 'us_vi',
     right: 'ref_a',
     metric: 'vi',
+    autoplay: false,
     query: 'DDD',
     sortBy: 'optimised',
     sortDir: 'desc',
@@ -197,6 +201,66 @@ test('?compare=<l>,<r>&metric=vi&visit=&star= round-trips every option', () => {
   const vi = readDeltaState(new URLSearchParams('compare=us_vi,ref_a&metric=vi'));
   assert.equal(effectiveSync(vi), 'vi');
   assert.deepEqual(deltaStateToQuery(vi), { compare: 'us_vi,ref_a', metric: 'vi' });
+});
+
+test('autoplay is opt-in and round-trips with Compare state', () => {
+  const query = { compare: 'us_vi,us_frames', metric: 'vi', autoplay: '1' };
+  const state = readDeltaState(new URLSearchParams(query));
+  assert.equal(state.autoplay, true);
+  assert.deepEqual(writeDeltaState(state), query);
+  assert.equal(readDeltaState(new URLSearchParams('autoplay=0')).autoplay, false);
+  assert.equal(deltaStateToQuery({ ...state, autoplay: false }).autoplay, undefined);
+});
+
+const readPublished = (file) => JSON.parse(fs.readFileSync(path.join(here, '../../public', file), 'utf8'));
+
+test('frame autoplay conserves every visit, selector and hub change in run order', () => {
+  const data = readPublished('delta/pair_us_frames_vs_us_7310m.json');
+  const queue = buildAutoplayQueue(data, 'frames');
+  assert.deepEqual(queue.map((q) => q.star.index), [20, 34, 48, 54, 55, 60, 61, 65, 100, 109, 119]);
+  assert.deepEqual(queue.map((q) => q.rowDelta), [-10, -9, -5, -4, 4, -19, 7, -28, -5, -4, -21]);
+  assert.equal(queue[1].breakdown, 'visit -4f · hub -5f = -9f');
+  assert.equal(queue[5].breakdown, 'grab +120f · exit -139f = -19f');
+  assert.deepEqual([queue[5].cumBefore, queue[5].cumAfter], [-24, -43]);
+  assert.deepEqual(queue.filter((q) => q.mode === 'hub').map((q) => q.breakdown), ['hub +4f', 'hub +7f']);
+  const hub = queue[6].customRange;
+  for (const [side, suffix] of [['jp', 'A'], ['us', 'B']]) {
+    const start = hub['start' + suffix];
+    assert.equal(start, data.stars[59][side].actionable_frame);
+    assert.equal(hub['end' + suffix], data.stars[60][side].load_frame);
+    assert.equal(hub['safeLand' + suffix], start - 30);
+  }
+  assert.equal(queue.at(-1).cumAfter, -94);
+  assert.equal(buildAutoplayQueue(flipDeltaPayload(data), 'frames').at(-1).cumAfter, 94);
+});
+
+test('VI autoplay uses full visit clocks, including lag-only and frame-only changes', () => {
+  const split = readPublished('delta/pair_us_vi_vs_us_frames.json');
+  const single = buildAutoplayQueue(split, 'vi');
+  assert.equal(single.length, 1);
+  const [wdw] = single;
+  assert.deepEqual([wdw.visit.visit, wdw.rowDeltaVis, wdw.rowDeltaFrames, wdw.cumVisBefore, wdw.cumVisAfter], ['V083', -7, 1, 0, -7]);
+  const data = readPublished('delta/pair_us_frames_vs_us_7310m.json');
+  const queue = buildAutoplayQueue(data, 'vi');
+  assert.equal(queue.length, 15);
+  assert.deepEqual(queue.slice(0, 2).map((q) => [q.visit.visit, q.rowDeltaVis, q.rowDeltaFrames]), [['V015', 1, 0], ['V017', -20, -10]]);
+  assert.equal(queue.at(-1).cumVisAfter, -154);
+  const frameOnly = { ...wdw.visit, d_vis: 0 };
+  assert.equal(buildAutoplayQueue({ visits_vi: [frameOnly] }, 'vi').length, 1);
+  for (const [pair, clips] of [[split, single], [data, queue]]) {
+    const [left, right] = [pair.left_run, pair.right_run].map((run) => decodeLagMap(readPublished(`delta/vi_${run.id}.json`)));
+    for (const { customRange: { startA, endA, startB, endB }, rowDeltaVis } of clips) {
+      assert.equal(buildViClock(left, startA, endA - startA).at(-1) - buildViClock(right, startB, endB - startB).at(-1), rowDeltaVis);
+    }
+  }
+});
+
+test('autoplay retains offsetting changes and skips unchanged or absent data', () => {
+  const stars = [{ delta: {} }, { delta: { sel: 1, hub: -1 } }];
+  const queue = buildAutoplayQueue({ stars }, 'frames');
+  assert.deepEqual(queue.map((q) => [q.mode, q.rowDelta, q.breakdown]), [['visit', 0, 'selector +1f · hub -1f = 0f']]);
+  assert.deepEqual(buildAutoplayQueue(null, 'frames'), []);
+  assert.deepEqual(buildAutoplayQueue({}, 'vi'), []);
 });
 
 test('legacy ?delta=1&left=&right= and ?pair=a-b links map onto manifest runs', () => {
@@ -353,10 +417,15 @@ test('swapping runs keeps the star grab and castle landing distinct, including o
 });
 
 test('published visits partition each movie through Grand Star and the player reaches both endpoints', () => {
-  const read = (file) => JSON.parse(fs.readFileSync(path.join(here, '../../public', file), 'utf8'));
-  const manifest = read('replays/runs_manifest.json');
+  const manifest = readPublished('replays/runs_manifest.json');
   for (const pair of manifest.pairs) {
-    const data = read(pair.delta_json);
+    const data = readPublished(pair.delta_json);
+    const frames = buildAutoplayQueue(data, 'frames');
+    const vi = buildAutoplayQueue(data, 'vi');
+    assert.equal(frames.at(-1).cumAfter, data.summary.grand_star_delta);
+    assert.equal(vi.at(-1).cumVisAfter, data.vi_summary.delta_vis);
+    frames.forEach((item, i) => assert.equal(item.cumBefore, frames[i - 1]?.cumAfter ?? 0));
+    vi.forEach((item, i) => assert.equal(item.cumVisBefore, vi[i - 1]?.cumVisAfter ?? 0));
     assert.equal(data.stars.length, 121);
     assert.equal(data.default_star, pair.default_star);
     for (const [key, run] of [['jp', data.left_run], ['us', data.right_run]]) {
