@@ -882,6 +882,7 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
                               <td className="num mono" title={visitTooltip(s)}>
                                 <span className={`delta-chip ${deltaClass(s.delta.gp)}`}>{fmtSigned(s.delta.gp)}</span>
                                 {s.delta.sel !== 0 && <div className="small pos-warn">sel {fmtSigned(s.delta.sel)}</div>}
+                                {s.delta.hub ? <div className={`small ${deltaClass(s.delta.hub)}`}>hub {fmtSigned(s.delta.hub)}</div> : null}
                               </td>
                               <td className="num mono" title={`Visit ${fmtSigned(s.delta.gp)} minus Dialog ${fmtSigned(s.delta.dialog)}`}>
                                 <span className={`delta-chip ${deltaClass(noDlg)}`}>{fmtSigned(noDlg)}</span>
