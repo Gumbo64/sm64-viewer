@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-13T15:06:12Z",
+ "generated_at": "2026-12-16T05:42:21Z",
  "reference_id": "us_7310m",
  "reference": {
   "name": "TASVideos 7310M",
@@ -51,51 +51,51 @@
   {
    "id": "us_vi",
    "short": "US VI WR",
-   "label": "US 120★ VI WR (128,779f · 267,163 VIs)",
+   "label": "US 120★ VI WR (128,715f · 267,094 VIs)",
    "rom": "us",
    "track": "vi",
    "roles": [
     "vi"
    ],
-   "timestamp": "2026-12-13T08:51:11Z",
-   "file": "obrrt2/us-120star-wr-2026-12-13-128779-vi267163.m64",
-   "file_mupen64plus": "obrrt2/us-120star-wr-2026-12-13-128779-vi267163-mupen64plus.m64",
-   "sha256": "cf8eebad1f17673f56d0e02474bc6d805abf3f1c9f692afd4b1aae207b3d67d4",
-   "sha256_mupen64plus": "f51bdcd865d19557bc3149a0f16043eb3f2c69a54914fcbe56b60c33d3f30fa0",
-   "inputs": 128779,
-   "frames": 128779,
-   "star_120_frame": 127490,
-   "grand_star_frame": 128778,
-   "vis": 267163,
-   "lag_vis": 9605,
+   "timestamp": "2026-12-16T05:41:32Z",
+   "file": "obrrt2/us-120star-wr-2026-12-16-128715-vi267094.m64",
+   "file_mupen64plus": "obrrt2/us-120star-wr-2026-12-16-128715-vi267094-mupen64plus.m64",
+   "sha256": "9e5f1f04462d70d991b8ac7c70f4568651173e50ba4c662c5f52d8b20e04c585",
+   "sha256_mupen64plus": "8d4abeb56427c04430fc6e8daa959d61f5e3ff9467d6b12f7a3c389e9bb1a170",
+   "inputs": 128715,
+   "frames": 128715,
+   "star_120_frame": 127426,
+   "grand_star_frame": 128714,
+   "vis": 267094,
+   "lag_vis": 9664,
    "cf_safe": true,
    "vi_json": "delta/vi_us_vi.json",
-   "source": "runs/ds_swarm/shared_notes/us_v135_cf4_120star_128779_nosave_VI_WR.m64",
+   "source": "runs/ds_swarm/shared_notes/us_v136_dsg_cf4_120star_128715_m64f_viopt_astra34_VI_WR_VERIFIED.m64",
    "regions": []
   },
   {
    "id": "us_frames",
    "short": "US Frames WR",
-   "label": "US 120★ Frames WR (128,778f · 267,170 VIs)",
+   "label": "US 120★ Frames WR (128,714f · 267,101 VIs)",
    "rom": "us",
    "track": "frames",
    "roles": [
     "frames"
    ],
-   "timestamp": "2026-12-13T15:02:05Z",
-   "file": "obrrt2/us-120star-wr-2026-12-13-128778-vi267170.m64",
-   "file_mupen64plus": "obrrt2/us-120star-wr-2026-12-13-128778-vi267170-mupen64plus.m64",
-   "sha256": "d1a8a95cc1ee68fc29cc6ecb653d92ae779c4e6cc0e2fa2b38d1968fe1f63835",
-   "sha256_mupen64plus": "a912fddc860fcd2e6f53a7f0a7a752721e45bdf8ca234a2f9e9f2f5f38df7895",
-   "inputs": 128778,
-   "frames": 128778,
-   "star_120_frame": 127489,
-   "grand_star_frame": 128777,
-   "vis": 267170,
-   "lag_vis": 9614,
+   "timestamp": "2026-12-16T05:41:32Z",
+   "file": "obrrt2/us-120star-wr-2026-12-16-128714-vi267101.m64",
+   "file_mupen64plus": "obrrt2/us-120star-wr-2026-12-16-128714-vi267101-mupen64plus.m64",
+   "sha256": "4882d8f067800ebaa6bafc521584249ec8af4632821aeabd851f9c8e46a8835b",
+   "sha256_mupen64plus": "0e20eabb9d66a05cb35e0731a2b372daa4717e845d6026e78d2d746b1f0833ac",
+   "inputs": 128714,
+   "frames": 128714,
+   "star_120_frame": 127425,
+   "grand_star_frame": 128713,
+   "vis": 267101,
+   "lag_vis": 9673,
    "cf_safe": true,
    "vi_json": "delta/vi_us_frames.json",
-   "source": "runs/ds_swarm/shared_notes/us_v135_cf4_120star_128778_nosave_v083R_267170_FRAMES_WR.m64",
+   "source": "runs/ds_swarm/shared_notes/us_v136_dsg_cf4_120star_128714_m64f_viopt_astra34_VERIFIED.m64",
    "regions": []
   },
   {
@@ -130,20 +130,20 @@
    "left": "jp_vi",
    "right": "us_vi",
    "delta_json": "delta/pair_jp_vi_vs_us_vi.json",
-   "default_star": "JRB:0x10",
+   "default_star": "SSL:0x01",
    "default_vi_visit": "V071",
-   "frames_delta": 398,
-   "vis_delta": 933
+   "frames_delta": 462,
+   "vis_delta": 1002
   },
   {
    "id": "jp_vi-us_frames",
    "left": "jp_vi",
    "right": "us_frames",
    "delta_json": "delta/pair_jp_vi_vs_us_frames.json",
-   "default_star": "JRB:0x10",
+   "default_star": "SSL:0x01",
    "default_vi_visit": "V071",
-   "frames_delta": 399,
-   "vis_delta": 926
+   "frames_delta": 463,
+   "vis_delta": 995
   },
   {
    "id": "jp_vi-us_7310m",
@@ -170,20 +170,20 @@
    "left": "us_vi",
    "right": "us_7310m",
    "delta_json": "delta/pair_us_vi_vs_us_7310m.json",
-   "default_star": "WMOTR:0x01",
-   "default_vi_visit": "V098",
-   "frames_delta": -29,
-   "vis_delta": -92
+   "default_star": "SSL:0x01",
+   "default_vi_visit": "V054",
+   "frames_delta": -93,
+   "vis_delta": -161
   },
   {
    "id": "us_frames-us_7310m",
    "left": "us_frames",
    "right": "us_7310m",
    "delta_json": "delta/pair_us_frames_vs_us_7310m.json",
-   "default_star": "WMOTR:0x01",
-   "default_vi_visit": "V098",
-   "frames_delta": -30,
-   "vis_delta": -85
+   "default_star": "SSL:0x01",
+   "default_vi_visit": "V054",
+   "frames_delta": -94,
+   "vis_delta": -154
   }
  ]
 }
