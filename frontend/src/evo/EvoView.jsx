@@ -47,7 +47,7 @@ function Sparkline({ models, metricKey, dir, color }) {
   );
 }
 
-export default function EvoView({ state, onState, onPlay, onBack }) {
+export default function EvoView({ state, onState, onBack }) {
   const [indexData, setIndexData] = useState(null);
   const [taskData, setTaskData] = useState(null);
   const [selectedTaskId, setSelectedTaskId] = useState(state?.task || 'wf_fortress');
@@ -75,7 +75,8 @@ export default function EvoView({ state, onState, onPlay, onBack }) {
   const [liveErr, setLiveErr] = useState(null);
   const runTokenRef = useRef(0);
   const abortRef = useRef(null);
-  const sessionIdRef = useRef(state?.sid || null);
+  const initialSid = useRef(state?.sid || null);
+  const sessionIdRef = useRef(initialSid.current);
   const restoredSidRef = useRef(false);
 
   // Pause polling in the browser WITHOUT deleting the live search session on the server
@@ -121,7 +122,7 @@ export default function EvoView({ state, onState, onPlay, onBack }) {
         if (d.models?.length) {
           const ids = d.models.map((m) => m.id);
           const def = ['pink', 'v16', 'techforge'].filter((x) => ids.includes(x));
-          if (!state?.sid) setActiveModels(def.length ? def : [ids[ids.length - 1]]);
+          if (!initialSid.current) setActiveModels(def.length ? def : [ids[ids.length - 1]]);
           setEvoStep(ids.length - 1);
         }
       })
@@ -335,7 +336,7 @@ export default function EvoView({ state, onState, onPlay, onBack }) {
         }
       }
     },
-    [activeLevel, activeArea, activeModels, customStart, customGoal, curStartPos, taskData, liveMode, horizon, searchAlgo, stopLiveSampling],
+    [activeLevel, activeArea, activeModels, customStart, customGoal, curStartPos, taskData, liveMode, horizon, searchAlgo, stopLiveSampling, onState, selectedTaskId],
   );
 
   const handlePickGoal = useCallback(
@@ -371,8 +372,8 @@ export default function EvoView({ state, onState, onPlay, onBack }) {
     startLiveSampling(chainStart, curGoalPos, activeModels);
   };
 
-  const modelsMeta = indexData?.models ?? [];
-  const activeResultsMap = liveResult?.models ?? taskData?.models ?? {};
+  const modelsMeta = useMemo(() => indexData?.models ?? [], [indexData]);
+  const activeResultsMap = useMemo(() => liveResult?.models ?? taskData?.models ?? {}, [liveResult, taskData]);
 
   const visibleLayers = useMemo(() => {
     return modelsMeta
