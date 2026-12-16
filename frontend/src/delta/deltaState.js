@@ -179,12 +179,12 @@ export function findPair(manifest, left, right) {
 // ---------------------------------------------------------------------------
 
 function neg(v) {
-  return v == null ? null : -v;
+  return v == null ? null : v === 0 ? 0 : -v;
 }
 
 function flipSignedText(str) {
   if (!str) return str;
-  return str.replace(/([+-])(\d+f)/g, (_, sign, num) => `${sign === '+' ? '-' : '+'}${num}`);
+  return str.replace(/([+-])([1-9]\d*f)/g, (_, sign, num) => `${sign === '+' ? '-' : '+'}${num}`);
 }
 
 function flipDivergence(div) {
@@ -201,7 +201,7 @@ function flipDivergence(div) {
     time_stop_b: div.time_stop_a,
     events: (div.events || []).map((ev) => ({
       ...ev,
-      label: ev.kind === 'star_grab' || ev.kind === 'dialog_tax' || ev.kind === 'selector_pad' ? flipSignedText(ev.label) : ev.label,
+      label: ['star_grab', 'castle_actionable', 'dialog_tax', 'selector_pad'].includes(ev.kind) ? flipSignedText(ev.label) : ev.label,
       a_frame: ev.b_frame,
       b_frame: ev.a_frame,
       a_action: ev.b_action,
@@ -262,6 +262,9 @@ export function flipDeltaPayload(raw) {
       grand_star_delta: neg(s.grand_star_delta),
       star_120_delta: neg(s.star_120_delta),
       gp_delta: neg(s.gp_delta),
+      gp_star_delta: neg(s.gp_star_delta),
+      sel_delta: neg(s.sel_delta),
+      sel_pad_total: (raw.stars || []).reduce((total, st) => total + (st.us.sel_pad ?? 0), 0),
       dialog_delta: neg(s.dialog_delta),
       no_dialog_delta: neg(s.no_dialog_delta),
       version_delta: neg(s.version_delta),
@@ -284,6 +287,7 @@ export function flipDeltaPayload(raw) {
         ...st.delta,
         cumulative: neg(st.delta?.cumulative),
         gp: neg(st.delta?.gp),
+        gp_star: neg(st.delta?.gp_star),
         dialog: neg(st.delta?.dialog),
         no_dialog: neg(st.delta?.no_dialog),
         version: neg(st.delta?.version),

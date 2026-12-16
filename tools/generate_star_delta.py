@@ -233,7 +233,7 @@ STAR_LABELS = {
 # movement / routing / tech optimizations (e.g., BBH:S1 Boo dialog merges).
 VERSION_DELTA_SPECS = {
     ("JRB", "0x10"): {
-        "mode": "all_gp",
+        "mode": "all_gp_star",
         "note": "JP skips the JRB stone-pillar star box & spawn cutscene (-101f cutscene, -10f boxless grab)",
     },
     ("RR", "0x08"): {
@@ -417,6 +417,30 @@ def pack_pad(pad) -> int:
     return ((int(pad[0]) & 0xFFFF) << 16) | ((int(pad[1]) & 0xFF) << 8) | (int(pad[2]) & 0xFF)
 
 
+ACT_EXIT_LAND_SAVE_DIALOG = 0x00001327
+ACT_STAR_DANCE_EXIT = 0x00001302
+ACT_FALL_AFTER_STAR_GRAB = 0x00001904
+# Death exits finish with an 81-frame forced landing in the moving group,
+# outside ACT_GROUP_CUTSCENE. Falling death exits (e.g. HMC) use knockback.
+ACT_DEATH_EXIT_LAND = 0x00020467
+ACT_HARD_BACKWARD_GROUND_KB = 0x00020460
+
+
+def is_hub_actionable(st) -> bool:
+    return (
+        st.level in HUB_LEVELS
+        and not st.transition
+        and (st.action & 0x000001C0) != 0x00000100
+        and st.action not in (ACT_DEATH_EXIT_LAND, ACT_HARD_BACKWARD_GROUND_KB)
+        and st.dialog < 0
+        and (st.time_stop & 0x08) == 0
+    )
+
+
+def visit_end(visit: dict) -> int:
+    return visit["actionable_frame"] or visit["star_frame"]
+
+
 def replay_full_trace(path: Path, forced_rom: str | None = None, record_trace: bool = True):
     """Single-pass Frame-0 replay recording all 120 stars + Grand Star + per-frame telemetry."""
     rom, pads, problems = load_power_on_movie(str(path), forced_rom)
@@ -441,17 +465,9 @@ def replay_full_trace(path: Path, forced_rom: str | None = None, record_trace: b
     prev_stars = emu.st.stars
     prev_level = emu.st.level
 
-    last_star_frame = None
-    last_star_exited = False
-    hub_enter_frame = None
     pending_exit = None
-    pending_hub = None
-    sel_start = None
-    pending_sel = None
-    spawn_frame = None
-    load_frame = None
-    load_rng = None
-    spawn_rng = None
+    load_frame = spawn_frame = None
+    load_rng = spawn_rng = None
 
     visits = []
     grand_star = None
@@ -477,8 +493,11 @@ def replay_full_trace(path: Path, forced_rom: str | None = None, record_trace: b
             # Count frames where Mario is actually frozen in dialog / time-stop cutscene
             # (TIME_STOP_MARIO_AND_DOORS = 0x08, or Mario in ACT_GROUP_CUTSCENE = 0x100 with active dialog/time_stop).
             # Excludes non-freezing TIME_STOP_DIALOG/ALL_OBJECTS frames where Mario is still moving (e.g. VCUTM dive).
+            # JP cap switches can leave object time-stop active through a normal
+            # fall and star dance. Count only a Mario freeze or an active dialog there.
+            cutscene_stop = st.time_stop != 0 and act not in (ACT_FALL_AFTER_STAR_GRAB, ACT_STAR_DANCE_EXIT)
             mario_ts = ((st.time_stop & 0x08) != 0) or (
-                ((act & 0x000001C0) == 0x00000100) and (st.dialog >= 0 or st.time_stop != 0)
+                ((act & 0x000001C0) == 0x00000100) and (st.dialog >= 0 or cutscene_stop)
             )
             ts_arr[cur_f] = 1 if mario_ts else 0
             dlg_arr[cur_f] = int(st.dialog) if st.dialog >= 0 else -1
@@ -486,40 +505,29 @@ def replay_full_trace(path: Path, forced_rom: str | None = None, record_trace: b
             tr_arr[cur_f] = 1 if st.transition else 0
 
         if lv == 34 and prev_level != 34 and l34_enter_frame is None:
+            # BitS -> final fight has no intervening castle visit.
             l34_enter_frame = cur_f
             l34_enter_rng = st.rng
+            pending_exit = None
 
-        # Course -> hub exit
-        if lv in HUB_LEVELS and prev_level not in HUB_LEVELS:
-            if last_star_frame is not None and not last_star_exited:
-                pending_exit = cur_f - last_star_frame
-                last_star_exited = True
-            hub_enter_frame = cur_f
-            sel_start = None
-
-        # Hub -> course load
         if lv not in HUB_LEVELS and prev_level in HUB_LEVELS:
-            if hub_enter_frame is not None:
-                pending_hub = cur_f - hub_enter_frame
-                hub_enter_frame = None
-            load_frame = cur_f
-            load_rng = st.rng
-            if act == 0x1300:
-                sel_start = (cur_f, lv, st.rng)
-                pending_sel = None
-                spawn_frame = None
-            else:
-                pending_sel = 0
-                spawn_frame = cur_f
-                spawn_rng = st.rng
+            # A new load closes the search even if the last exit never gave control.
+            pending_exit = None
+            load_frame, load_rng = cur_f, st.rng
+            spawn_frame = spawn_rng = None
 
-        # Act-select -> course spawn
-        if sel_start is not None and (act != 0x1300 or lv != sel_start[1]):
-            s_load, s_lv, _ = sel_start
-            pending_sel = cur_f - s_load
-            spawn_frame = cur_f
-            spawn_rng = st.rng
-            sel_start = None
+        if lv in HUB_LEVELS:
+            load_frame = spawn_frame = None
+            load_rng = spawn_rng = None
+            if pending_exit is not None and is_hub_actionable(st):
+                pending_exit["exits_course"] = True
+                pending_exit["actionable_frame"] = cur_f
+                pending_exit["exit"] = cur_f - pending_exit["star_frame"]
+                pending_exit["gp"] = cur_f - pending_exit["spawn_frame"]
+                pending_exit = None
+        elif load_frame is not None and spawn_frame is None and act != 0x1300:
+            # First in-course state after any act selector.
+            spawn_frame, spawn_rng = cur_f, st.rng
 
         # Star pickup
         stars = st.stars
@@ -528,18 +536,13 @@ def replay_full_trace(path: Path, forced_rom: str | None = None, record_trace: b
             bits = next_save_bits(prev_masks, masks)
             course = bits[0]["course"] if bits else LEVEL_NAMES.get(lv, f"L{lv}")
             mask = bits[0]["mask"] if bits else 0
-            if spawn_frame is not None and not (last_star_frame is not None and not last_star_exited):
-                gp = cur_f - spawn_frame
-                visit_exit, visit_hub, visit_sel = pending_exit, pending_hub, pending_sel
-                visit_load, visit_spawn = load_frame, spawn_frame
-                visit_load_rng, visit_spawn_rng = load_rng, spawn_rng
-            else:
-                gp = (cur_f - last_star_frame) if last_star_frame is not None else None
-                visit_exit = visit_hub = visit_sel = None
-                visit_load, visit_spawn = None, last_star_frame
-                visit_load_rng = visit_spawn_rng = None
+            # A load belongs to just one pickup. Castle stars and the second
+            # star of a double start at the previous endpoint without a selector.
+            previous_end = visit_end(visits[-1]) if visits else 0
+            start = spawn_frame if spawn_frame is not None else previous_end
+            hub = load_frame - previous_end if load_frame is not None else 0
+            sel = start - load_frame if load_frame is not None else 0
             is_main = lv in MAIN_COURSE_LEVELS
-            sel_pad = (visit_sel - 44) if (visit_sel is not None and visit_sel > 0 and is_main) else 0
             visits.append({
                 "star_num": stars,
                 "course": course,
@@ -547,27 +550,32 @@ def replay_full_trace(path: Path, forced_rom: str | None = None, record_trace: b
                 "level": lv,
                 "area": st.area,
                 "star_frame": cur_f,
-                "exit": visit_exit,
-                "hub": visit_hub,
-                "sel": visit_sel,
-                "sel_pad": sel_pad,
+                "exits_course": False,
+                "actionable_frame": None,
+                "exit": None,
+                "hub": hub,
+                "sel": sel,
+                "sel_pad": sel - 44 if sel and is_main else 0,
                 "is_main_course": is_main,
                 "is_grand_star": False,
-                "gp": gp,
-                "load_frame": visit_load,
-                "spawn_frame": visit_spawn,
-                "load_rng": f"{visit_load_rng:#06x}" if visit_load_rng is not None else None,
-                "spawn_rng": f"{visit_spawn_rng:#06x}" if visit_spawn_rng is not None else None,
+                "gp_star": cur_f - start,
+                "gp": cur_f - start,
+                "load_frame": load_frame,
+                "spawn_frame": start,
+                "load_rng": f"{load_rng:#06x}" if load_rng is not None else None,
+                "spawn_rng": f"{spawn_rng:#06x}" if spawn_rng is not None else None,
             })
-            last_star_frame = cur_f
-            last_star_exited = False
-            pending_exit = pending_hub = pending_sel = None
+            # A second pickup before returning to the hub supersedes the first.
+            pending_exit = visits[-1] if lv not in HUB_LEVELS else None
+            load_frame = spawn_frame = None
+            load_rng = spawn_rng = None
             prev_masks = masks
             prev_stars = stars
 
         # Grand Star detection (ACT_JUMBO_STAR_CUTSCENE in L34)
         if grand_star is None and lv == 34 and act == 0x00001909:
-            gs_spawn = l34_enter_frame if l34_enter_frame is not None else (last_star_frame or 0)
+            previous_end = visit_end(visits[-1]) if visits else 0
+            gs_spawn = l34_enter_frame or previous_end
             grand_star = {
                 "star_num": 121,
                 "course": "GRAND",
@@ -576,11 +584,14 @@ def replay_full_trace(path: Path, forced_rom: str | None = None, record_trace: b
                 "area": st.area,
                 "star_frame": cur_f,
                 "exit": None,
-                "hub": (gs_spawn - last_star_frame) if last_star_frame is not None else None,
+                "exits_course": False,
+                "actionable_frame": None,
+                "hub": gs_spawn - previous_end,
                 "sel": 0,
                 "sel_pad": 0,
                 "is_main_course": False,
                 "is_grand_star": True,
+                "gp_star": cur_f - gs_spawn,
                 "gp": cur_f - gs_spawn,
                 "load_frame": gs_spawn,
                 "spawn_frame": gs_spawn,
@@ -592,6 +603,11 @@ def replay_full_trace(path: Path, forced_rom: str | None = None, record_trace: b
 
     if grand_star is not None:
         visits.append(grand_star)
+        elapsed = 0
+        for v in visits:
+            elapsed += v["hub"] + v["sel"] + v["gp"]
+            if min(v["hub"], v["sel"], v["gp"]) < 0 or elapsed != visit_end(v):
+                raise ValueError(f"{path}: invalid timing at star {v['star_num']}: {elapsed} vs {visit_end(v)}")
 
     trace = None
     if record_trace:
@@ -668,16 +684,12 @@ def compute_visit_divergence(
         a0 = v_a["spawn_frame"] if v_a.get("spawn_frame") is not None else max(0, v_a["star_frame"] - (v_a["gp"] or 300))
         b0 = v_b["spawn_frame"] if v_b.get("spawn_frame") is not None else max(0, v_b["star_frame"] - (v_b["gp"] or 300))
 
-    a_end = v_a["star_frame"]
-    b_end = v_b["star_frame"]
+    a_end = visit_end(v_a)
+    b_end = visit_end(v_b)
     len_a = max(1, a_end - a0)
     len_b = max(1, b_end - b0)
     visit_len = max(len_a, len_b)
     common_len = min(len_a, len_b)
-
-    # Clamp to trace lengths
-    max_a = tr_a["n"]
-    max_b = tr_b["n"]
 
     events = []
 
@@ -727,8 +739,9 @@ def compute_visit_divergence(
     curve = []
 
     for rel in range(visit_len + 1):
-        fa = min(max_a, a0 + rel)
-        fb = min(max_b, b0 + rel)
+        # Hold the shorter side at its endpoint throughout the remaining curve.
+        fa = min(a_end, a0 + rel)
+        fb = min(b_end, b0 + rel)
 
         dx = px_a[fa] - px_b[fb]
         dy = py_a[fa] - py_b[fb]
@@ -736,17 +749,17 @@ def compute_visit_divergence(
         dist = math.sqrt(dx * dx + dy * dy + dz * dz)
 
         inp_diff = 0
-        if fa < max_a and fb < max_b and pads_a[fa] != pads_b[fb]:
+        if rel < common_len and pads_a[fa] != pads_b[fb]:
             inp_diff = 1
-            if first_inp is None and rel <= common_len:
+            if first_inp is None:
                 first_inp = (rel, fa, fb, dist, acts_a[fa], acts_b[fb])
 
-        tsa = ts_a[fa]
-        tsb = ts_b[fb]
-        if rel <= len_a:
-            ts_count_a += tsa
-        if rel <= len_b:
-            ts_count_b += tsb
+        # Charge the half-open interval [spawn, end), including frozen
+        # EXIT_LAND_SAVE_DIALOG frames even when the dialog id is -1.
+        tsa = ts_a[fa] if rel < len_a else 0
+        tsb = ts_b[fb] if rel < len_b else 0
+        ts_count_a += tsa
+        ts_count_b += tsb
 
         # Only compare positions while both are in the active visit window
         if rel <= common_len:
@@ -758,31 +771,31 @@ def compute_visit_divergence(
                 peak_dist = dist
                 peak_pos = (rel, fa, fb, dist, acts_a[fa], acts_b[fb])
 
-            # Dialog / pause / time_stop block tracking
-            min_ts_dur = 2 if same_rom else 8
-            side = 1 if (tsa and not tsb) else (-1 if (tsb and not tsa) else 0)
-            if side != 0:
-                d_here = dlg_a[fa] if side == 1 else dlg_b[fb]
-                if ts_mismatch_start is None:
-                    ts_mismatch_start = rel
-                    ts_mismatch_side = side
-                    ts_mismatch_dlg = d_here
-                elif side != ts_mismatch_side:
-                    dur = rel - ts_mismatch_start
-                    if dur >= min_ts_dur:
-                        dialog_blocks.append((ts_mismatch_start, dur, ts_mismatch_side, ts_mismatch_dlg))
-                    ts_mismatch_start = rel
-                    ts_mismatch_side = side
-                    ts_mismatch_dlg = d_here
-                elif ts_mismatch_dlg < 0 and d_here >= 0:
-                    ts_mismatch_dlg = d_here
-            else:
-                if ts_mismatch_start is not None:
-                    dur = rel - ts_mismatch_start
-                    if dur >= min_ts_dur:
-                        dialog_blocks.append((ts_mismatch_start, dur, ts_mismatch_side, ts_mismatch_dlg))
-                    ts_mismatch_start = None
-                    ts_mismatch_side = None
+        # Dialog / pause / time_stop block tracking
+        min_ts_dur = 2 if same_rom else 8
+        side = 1 if (tsa and not tsb) else (-1 if (tsb and not tsa) else 0)
+        if side != 0:
+            d_here = dlg_a[fa] if side == 1 else dlg_b[fb]
+            if ts_mismatch_start is None:
+                ts_mismatch_start = rel
+                ts_mismatch_side = side
+                ts_mismatch_dlg = d_here
+            elif side != ts_mismatch_side:
+                dur = rel - ts_mismatch_start
+                if dur >= min_ts_dur:
+                    dialog_blocks.append((ts_mismatch_start, dur, ts_mismatch_side, ts_mismatch_dlg))
+                ts_mismatch_start = rel
+                ts_mismatch_side = side
+                ts_mismatch_dlg = d_here
+            elif ts_mismatch_dlg < 0 and d_here >= 0:
+                ts_mismatch_dlg = d_here
+        else:
+            if ts_mismatch_start is not None:
+                dur = rel - ts_mismatch_start
+                if dur >= min_ts_dur:
+                    dialog_blocks.append((ts_mismatch_start, dur, ts_mismatch_side, ts_mismatch_dlg))
+                ts_mismatch_start = None
+                ts_mismatch_side = None
 
         if rel % stride == 0 or rel == visit_len:
             curve.append([
@@ -793,16 +806,11 @@ def compute_visit_divergence(
                 int(inp_diff),
             ])
 
-    if ts_mismatch_start is not None:
-        dur = common_len - ts_mismatch_start
-        if dur >= (2 if same_rom else 8):
-            dialog_blocks.append((ts_mismatch_start, dur, ts_mismatch_side, ts_mismatch_dlg))
-
     # 2. First input divergence
     if first_inp is not None:
         rel, fa, fb, dist, aa, ab = first_inp
-        start_a = bool((pads_a[fa] >> 16) & 0x1000) if fa < max_a else False
-        start_b = bool((pads_b[fb] >> 16) & 0x1000) if fb < max_b else False
+        start_a = bool((pads_a[fa] >> 16) & 0x1000) if fa < a_end else False
+        start_b = bool((pads_b[fb] >> 16) & 0x1000) if fb < b_end else False
         if start_a != start_b:
             pauser = label_a if start_a else label_b
             skipper = label_b if start_a else label_a
@@ -845,11 +853,11 @@ def compute_visit_divergence(
     # 4. Top dialog / pause / time-stop spikes (keep top 2 longest blocks)
     dialog_blocks.sort(key=lambda x: x[1], reverse=True)
     for rel, dur, side, dlg_id in dialog_blocks[:2]:
-        fa = min(max_a, a0 + rel)
-        fb = min(max_b, b0 + rel)
+        fa = min(a_end, a0 + rel)
+        fb = min(b_end, b0 + rel)
         who = label_a if side == 1 else label_b
         sign = "+" if side == 1 else "-"
-        if dlg_id < 0 and dur <= 12:
+        if dlg_id < 0 and dur <= 12 and ACT_EXIT_LAND_SAVE_DIALOG not in (acts_a[fa], acts_b[fb]):
             ev_label = f"Pause menu ({sign}{dur}f)"
             ev_detail = f"{who} paused / time-stopped for {dur}f starting at +{rel}f ({label_a} f{fa} vs {label_b} f{fb})"
         else:
@@ -885,26 +893,26 @@ def compute_visit_divergence(
             "severity": "high" if dist >= 300 else "warn",
         })
 
-    # 6. Star grab event
-    d_gp = len_a - len_b
-    events.append({
-        "kind": "star_grab",
-        "label": f"Star grab ({d_gp:+d}f gp)",
-        "detail": f"{label_a} grabs at f{a_end} ({len_a}f gp) vs {label_b} f{b_end} ({len_b}f gp)",
-        "rel_frame": min(len_a, len_b),
-        "a_frame": a_end,
-        "b_frame": b_end,
-        "dist": round(
-            math.dist(
-                (px_a[min(max_a, a_end)], py_a[min(max_a, a_end)], pz_a[min(max_a, a_end)]),
-                (px_b[min(max_b, b_end)], py_b[min(max_b, b_end)], pz_b[min(max_b, b_end)]),
-            ),
-            1,
-        ),
-        "a_action": act_name(acts_a[min(max_a, a_end)]),
-        "b_action": act_name(acts_b[min(max_b, b_end)]),
-        "severity": "high" if abs(d_gp) >= 15 else ("warn" if d_gp != 0 else "info"),
-    })
+    # Keep the grab at its own timestamp, even when the order reverses by landing.
+    def add_milestone(kind, name, fa, fb):
+        ra, rb = fa - a0, fb - b0
+        delta = ra - rb
+        events.append({
+            "kind": kind,
+            "label": f"{name} ({delta:+d}f)",
+            "detail": f"{label_a} f{fa} ({ra}f elapsed) vs {label_b} f{fb} ({rb}f elapsed)",
+            "rel_frame": min(ra, rb),
+            "a_frame": fa,
+            "b_frame": fb,
+            "dist": round(math.dist((px_a[fa], py_a[fa], pz_a[fa]), (px_b[fb], py_b[fb], pz_b[fb])), 1),
+            "a_action": act_name(acts_a[fa]),
+            "b_action": act_name(acts_b[fb]),
+            "severity": "high" if abs(delta) >= 15 else ("warn" if delta else "info"),
+        })
+
+    add_milestone("star_grab", "Star grab", v_a["star_frame"], v_b["star_frame"])
+    if v_a["exits_course"] and v_b["exits_course"]:
+        add_milestone("castle_actionable", "Castle actionable", a_end, b_end)
 
     # Sort events chronologically by rel_frame
     events.sort(key=lambda e: (e["rel_frame"], 0 if e["kind"] == "selector_pad" else 1))
@@ -983,6 +991,8 @@ def build_pair_payload(
 
     stars_out = []
     tot_gp_delta = 0
+    tot_gp_star_delta = 0
+    tot_sel_delta = 0
     tot_dialog_delta = 0
     tot_no_dialog_delta = 0
     tot_version_delta = 0
@@ -994,35 +1004,42 @@ def build_pair_payload(
     stars_tied = 0
     stars_slower = 0
 
-    prev_a_sf = 0
-    prev_b_sf = 0
+    def side(v, safe_land):
+        fields = ("star_frame", "actionable_frame", "exits_course", "load_frame", "spawn_frame",
+                  "exit", "hub", "sel", "sel_pad", "gp_star", "gp", "spawn_rng")
+        return {**{k: v[k] for k in fields}, "safe_land": safe_land}
+
+    def save_freeze(v, trace):
+        return sum(trace["ts"][f] for f in range(v["star_frame"], visit_end(v))
+                   if trace["acts"][f] == ACT_EXIT_LAND_SAVE_DIALOG)
+
     for idx, av in enumerate(run_a["visits"], start=1):
         key = (av["course"], av["mask"])
         bv = b_by_key[key]
 
-        d_cum = av["star_frame"] - bv["star_frame"]
-        d_gp = (av["gp"] - bv["gp"]) if (av["gp"] is not None and bv["gp"] is not None) else None
-        d_sel = (av["sel"] - bv["sel"]) if (av["sel"] is not None and bv["sel"] is not None) else None
-        d_hub = (av["hub"] - bv["hub"]) if (av["hub"] is not None and bv["hub"] is not None) else None
-        d_exit = (av["exit"] - bv["exit"]) if (av["exit"] is not None and bv["exit"] is not None) else None
-        d_visit = (av["star_frame"] - prev_a_sf) - (bv["star_frame"] - prev_b_sf)
-        prev_a_sf = av["star_frame"]
-        prev_b_sf = bv["star_frame"]
+        d_cum = visit_end(av) - visit_end(bv)
+        d_gp = av["gp"] - bv["gp"]
+        d_gp_star = av["gp_star"] - bv["gp_star"]
+        d_sel = av["sel"] - bv["sel"]
+        d_hub = av["hub"] - bv["hub"]
+        d_exit = None
+        if av["exits_course"] or bv["exits_course"]:
+            d_exit = (av["exit"] or 0) - (bv["exit"] or 0)
+        # Match each side's own phases by star key. JP and US visit orders differ.
+        d_visit = d_hub + d_sel + d_gp
 
-        if d_gp is not None:
-            tot_gp_delta += d_gp
-            if d_gp < 0:
-                stars_faster += 1
-            elif d_gp == 0:
-                stars_tied += 1
-            else:
-                stars_slower += 1
-        if av["sel_pad"]:
-            tot_sel_pad += av["sel_pad"]
-        if d_hub is not None:
-            tot_hub_delta += d_hub
-        if d_exit is not None:
-            tot_exit_delta += d_exit
+        tot_gp_delta += d_gp
+        tot_gp_star_delta += d_gp_star
+        tot_sel_delta += d_sel
+        tot_sel_pad += av["sel_pad"]
+        tot_hub_delta += d_hub
+        tot_exit_delta += d_exit or 0
+        if d_gp < 0:
+            stars_faster += 1
+        elif d_gp == 0:
+            stars_tied += 1
+        else:
+            stars_slower += 1
 
         div = compute_visit_divergence(
             av,
@@ -1036,45 +1053,39 @@ def build_pair_payload(
         )
 
         d_dialog = int(div["time_stop_a"] - div["time_stop_b"])
-        d_no_dialog = (d_gp - d_dialog) if d_gp is not None else None
+        d_no_dialog = d_gp - d_dialog
 
-        if d_gp is None:
-            d_version = None
-            d_opt = None
-            version_note = ""
-        elif same_rom:
+        if same_rom:
             d_version = 0
-            d_opt = d_gp
-            version_note = "Same ROM (US vs US): 0f ROM-version delta"
+            version_note = "Same ROM (0f ROM-version delta)"
         else:
+            # A death exit skipping the entire save dialog is a route choice.
+            # Only charge the ROM for differences between like dialogs.
+            save_a = save_freeze(av, run_a["trace"])
+            save_b = save_freeze(bv, run_b["trace"])
+            skipped_save = save_a - save_b if not (save_a and save_b) else 0
+            d_version = d_dialog - skipped_save
             vspec = VERSION_DELTA_SPECS.get(key)
             if vspec is not None:
-                if vspec["mode"] == "all_gp":
-                    d_version = d_gp
+                if vspec["mode"] == "all_gp_star":
+                    d_version = d_gp_star
                 elif vspec["mode"] == "fixed":
                     d_version = int(vspec["value"])
-                else:
-                    d_version = d_dialog
-                d_opt = d_gp - d_version
                 version_note = vspec["note"]
+            elif skipped_save:
+                version_note = "Skipping the save dialog counts toward optimisation."
+            elif av["load_frame"] is None and av["is_main_course"] and d_version in (11, 12):
+                version_note = f"JP 100-coin star-get dance/dialog ({d_version:+d}f vs US)"
+            elif d_version:
+                version_note = f"JP vs US dialog/cutscene length ({d_version:+d}f)"
             else:
-                d_version = d_dialog
-                d_opt = d_gp - d_version
-                if d_version != 0:
-                    if av["load_frame"] is None and d_version in (11, 12):
-                        version_note = f"JP 100-coin star-get dance/dialog ({d_version:+d}f vs US)"
-                    else:
-                        version_note = f"JP vs US dialog/cutscene length ({d_version:+d}f)"
-                else:
-                    version_note = ""
+                version_note = ""
 
+        d_opt = d_gp - d_version
         tot_dialog_delta += d_dialog
-        if d_no_dialog is not None:
-            tot_no_dialog_delta += d_no_dialog
-        if d_version is not None:
-            tot_version_delta += d_version
-        if d_opt is not None:
-            tot_opt_delta += d_opt
+        tot_no_dialog_delta += d_no_dialog
+        tot_version_delta += d_version
+        tot_opt_delta += d_opt
 
         stars_out.append({
             "index": idx,
@@ -1088,33 +1099,12 @@ def build_pair_payload(
             "area": av["area"],
             "is_grand_star": av["is_grand_star"],
             "is_main_course": av["is_main_course"],
-            "jp": {
-                "star_frame": av["star_frame"],
-                "load_frame": av["load_frame"],
-                "spawn_frame": av["spawn_frame"],
-                "safe_land": div["safe_land_a"],
-                "exit": av["exit"],
-                "hub": av["hub"],
-                "sel": av["sel"],
-                "sel_pad": av["sel_pad"],
-                "gp": av["gp"],
-                "spawn_rng": av["spawn_rng"],
-            },
-            "us": {
-                "star_frame": bv["star_frame"],
-                "load_frame": bv["load_frame"],
-                "spawn_frame": bv["spawn_frame"],
-                "safe_land": div["safe_land_b"],
-                "exit": bv["exit"],
-                "hub": bv["hub"],
-                "sel": bv["sel"],
-                "sel_pad": bv["sel_pad"],
-                "gp": bv["gp"],
-                "spawn_rng": bv["spawn_rng"],
-            },
+            "jp": side(av, div["safe_land_a"]),
+            "us": side(bv, div["safe_land_b"]),
             "delta": {
                 "cumulative": d_cum,
                 "gp": d_gp,
+                "gp_star": d_gp_star,
                 "dialog": d_dialog,
                 "no_dialog": d_no_dialog,
                 "version": d_version,
@@ -1128,6 +1118,11 @@ def build_pair_payload(
             "divergence": div,
             "unmerged_ids": [],
         })
+
+    grand_delta = run_a["grand_star_frame"] - run_b["grand_star_frame"]
+    accounted = tot_hub_delta + tot_sel_delta + tot_gp_delta
+    if accounted != grand_delta:
+        raise ValueError(f"{pair_id}: phase sum {accounted} differs from Grand Star delta {grand_delta}")
 
     # Attach unmerged candidate references
     star_entry_by_key = {s["key"]: s for s in stars_out}
@@ -1172,9 +1167,11 @@ def build_pair_payload(
         "us_ref": right_obj,
         "summary": {
             "total_delta": run_a["inputs"] - run_b["inputs"],
-            "grand_star_delta": run_a["grand_star_frame"] - run_b["grand_star_frame"],
+            "grand_star_delta": grand_delta,
             "star_120_delta": run_a["visits"][119]["star_frame"] - run_b["visits"][119]["star_frame"],
             "gp_delta": tot_gp_delta,
+            "gp_star_delta": tot_gp_star_delta,
+            "sel_delta": tot_sel_delta,
             "dialog_delta": tot_dialog_delta,
             "no_dialog_delta": tot_no_dialog_delta,
             "version_delta": tot_version_delta,
@@ -1199,7 +1196,7 @@ def build_pair_payload(
 # Manifest-driven mode (`--spec`), used by `venturi_cli.py publish`
 # ---------------------------------------------------------------------------
 
-SPEC_GENERATOR_VERSION = 2
+SPEC_GENERATOR_VERSION = 3
 
 
 def decode_lag(vi_doc: dict | None) -> dict[int, int]:
@@ -1234,11 +1231,11 @@ def build_visits_vi(left_vi: dict | None, right_vi: dict | None, left_trace_visi
     def span_vis(lag: dict[int, int], v: dict | None):
         if not v or v.get("spawn_frame") is None:
             return None
-        f0, f1 = v["spawn_frame"], v["star_frame"]
+        f0, f1 = v["spawn_frame"], visit_end(v)
         return 2 * (f1 - f0) + sum(d - 2 for f, d in lag.items() if f0 <= f < f1)
 
     def watch_star(keys: list, course: str):
-        """The star whose spawn->grab span (what the dual player shows) carries the largest |ΔVIs|;
+        """The star whose playback span (what the dual player shows) carries the largest |ΔVIs|;
         ties prefer the visit's own course (castle/hub stars can fall inside the visit span), then the last star."""
         best, best_score = None, None
         for i, k in enumerate(keys):
@@ -1284,7 +1281,7 @@ def build_visits_vi(left_vi: dict | None, right_vi: dict | None, left_trace_visi
 
 
 def pick_default_star(stars: list) -> str | None:
-    """Star with the largest non-zero |visit gameplay delta| (ties: earliest), else the first star."""
+    """Star with the largest non-zero |visit delta| (ties: earliest), else the first star."""
     best = None
     for s in stars:
         d = s["delta"].get("gp")
@@ -1310,6 +1307,13 @@ def pick_default_vi_visit(visits_vi: list) -> str | None:
     return best["visit"]
 
 
+def candidate_reference(candidate, reference):
+    """Some unmerged prefixes end at pickup. Compare those at the grab on both sides."""
+    if not candidate["exits_course"] and reference["exits_course"]:
+        return {**reference, "actionable_frame": None, "exits_course": False, "exit": None, "gp": reference["gp_star"]}
+    return reference
+
+
 def analyze_unmerged(master: dict, others: dict, copy_files: bool = True) -> dict:
     """Frame-0 replay every UNMERGED_SPECS candidate against the JP `master` run.
 
@@ -1331,6 +1335,7 @@ def analyze_unmerged(master: dict, others: dict, copy_files: bool = True) -> dic
             print(f"      SKIP {spec['id']}: primary star {pkey} not reached")
             continue
         cv, mv = cand_by_key[pkey], master_by_key[pkey]
+        mv = candidate_reference(cv, mv)
         d_sf = cv["star_frame"] - mv["star_frame"]
         d_gp = (cv["gp"] - mv["gp"]) if (cv["gp"] is not None and mv["gp"] is not None) else None
         d_sel = (cv["sel"] - mv["sel"]) if (cv["sel"] is not None and mv["sel"] is not None) else None
@@ -1340,7 +1345,7 @@ def analyze_unmerged(master: dict, others: dict, copy_files: bool = True) -> dic
             save = d_gp if d_gp is not None else 0
         elif metric == "visit_gp":
             save = sum((cand_by_key[sk]["gp"] or 0) for sk in spec["stars"] if sk in cand_by_key) - sum(
-                (master_by_key[sk]["gp"] or 0) for sk in spec["stars"] if sk in master_by_key)
+                candidate_reference(cand_by_key[sk], master_by_key[sk])["gp"] for sk in spec["stars"] if sk in cand_by_key)
         elif metric == "hub":
             save = d_hub if d_hub is not None else 0
         elif metric == "sel":
@@ -1388,7 +1393,7 @@ def analyze_unmerged(master: dict, others: dict, copy_files: bool = True) -> dic
             if pkey not in ob:
                 continue
             div = compute_visit_divergence(
-                cv_span, cand["trace"], span(ob[pkey], ob), run["trace"], "Unmerged", oid, align_mode=align_m,
+                cv_span, cand["trace"], span(candidate_reference(cv, ob[pkey]), ob), run["trace"], "Unmerged", oid, align_mode=align_m,
                 same_rom=(run["rom"] == "jp"))
             out[oid].append({**base_rec, "divergence_vs_us": div})
         print(f"      OK {spec['id']:<14} save={save:+d}f ({metric}) | {cand['inputs']}f ({len(cand['visits'])}★)")
@@ -1413,7 +1418,7 @@ def spec_main(spec_path: Path, force: bool = False) -> int:
         if not force and out.exists():
             try:
                 old = json.loads(out.read_text(encoding="utf-8"))
-                if old.get("cache_key") == p["cache_key"]:
+                if old.get("generator_version") == SPEC_GENERATOR_VERSION and old.get("cache_key") == p["cache_key"]:
                     print(f"      cached {out.name} ({p['id']})")
                     continue
             except (OSError, ValueError):
@@ -1547,6 +1552,7 @@ def main():
 
         cv = cand_by_key[pkey]
         mv = jp_by_key[pkey]
+        mv = candidate_reference(cv, mv)
         d_sf = cv["star_frame"] - mv["star_frame"]
         d_gp = (cv["gp"] - mv["gp"]) if (cv["gp"] is not None and mv["gp"] is not None) else None
         d_sel = (cv["sel"] - mv["sel"]) if (cv["sel"] is not None and mv["sel"] is not None) else None
@@ -1561,7 +1567,7 @@ def main():
             same_prefix = (d_sf == save)
         elif metric == "visit_gp":
             c_tot = sum((cand_by_key[sk]["gp"] or 0) for sk in spec["stars"] if sk in cand_by_key)
-            m_tot = sum((jp_by_key[sk]["gp"] or 0) for sk in spec["stars"] if sk in jp_by_key)
+            m_tot = sum(candidate_reference(cand_by_key[sk], jp_by_key[sk])["gp"] for sk in spec["stars"] if sk in cand_by_key)
             save = c_tot - m_tot
             same_prefix = (d_sf == save)
         elif metric == "hub":
@@ -1598,7 +1604,7 @@ def main():
         )
 
         def make_div_vs_us(u_by_key, u_trace, u_label):
-            uv = u_by_key[pkey]
+            uv = candidate_reference(cv, u_by_key[pkey])
             uv_start = u_by_key.get(first_key, uv)
             uv_span = dict(uv)
             if uv_start is not uv and uv_start.get("spawn_frame") is not None:

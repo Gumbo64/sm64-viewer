@@ -49,6 +49,15 @@ function fmtSigned(n) {
   return n > 0 ? `+${n}f` : `${n}f`;
 }
 
+const visitEnd = (side) => side.actionable_frame ?? side.star_frame;
+
+function visitTooltip(star) {
+  const start = star.jp.load_frame == null ? 'Previous segment end' : 'Spawn';
+  const grab = fmtSigned(star.delta.gp_star);
+  if (!star.jp.exits_course) return `${start} → star grab · Star grab Δ ${grab}`;
+  return `${start} → castle actionable (includes star exit / death-exit savings) · Star grab Δ ${grab} · Exit Δ ${fmtSigned(star.delta.exit)}`;
+}
+
 function deltaClass(n) {
   if (n == null || n === 0) return 'pos-tie';
   return n < 0 ? 'pos-fast' : 'pos-slow';
@@ -59,14 +68,21 @@ const fmtN = (n) => (n == null ? '—' : Number(n).toLocaleString('en-US'));
 function summarizeDivergence(div) {
   if (!div) return [];
   const tags = [];
+  const dialogDelta = div.time_stop_a - div.time_stop_b;
   for (const ev of div.events || []) {
     if (ev.kind === 'selector_pad') {
       tags.push({ kind: 'selector_pad', text: ev.label.replace('Act selector ', 'Sel '), title: ev.detail });
-    } else if (ev.kind === 'dialog_tax') {
-      tags.push({ kind: 'dialog_tax', text: ev.label.replace('Time-stop/Dialog', 'Dialog'), title: ev.detail });
     } else if (ev.kind === 'first_input_div' && /Pause skipped/i.test(ev.label)) {
       tags.push({ kind: 'dialog_tax', text: ev.label, title: ev.detail });
     }
+  }
+  // Shifted freezes can produce two opposing timeline events with no net cost.
+  if (dialogDelta) {
+    tags.push({
+      kind: 'dialog_tax',
+      text: `Dialog ${fmtSigned(dialogDelta)}`,
+      title: `Frozen during dialog or time-stop for ${div.time_stop_a}f on the left and ${div.time_stop_b}f on the right`,
+    });
   }
   if (div.max_pos_dist > 50) {
     tags.push({
@@ -393,8 +409,8 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
     const dir = sortDir === 'asc' ? 1 : -1;
     const keyFns = {
       index: (s) => s.index,
-      jp: (s) => s.jp.star_frame ?? 0,
-      us: (s) => s.us.star_frame ?? 0,
+      jp: (s) => visitEnd(s.jp),
+      us: (s) => visitEnd(s.us),
       gp: (s) => s.delta.gp ?? 0,
       no_dialog: (s) => s.delta.no_dialog ?? s.delta.gp ?? 0,
       version: (s) => s.delta.version ?? 0,
@@ -594,9 +610,10 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
                       <span className={deltaClass(data.summary.optimised_delta)}>Opt {fmtSigned(data.summary.optimised_delta)}</span>
                     </div>
                     <div className="small muted mono">
-                      {isSameRom
-                        ? `Same ROM · Faster ${data.summary.stars_faster} · Tied ${data.summary.stars_tied} · Slower ${data.summary.stars_slower}`
-                        : `GP ${fmtSigned(data.summary.gp_delta)} · Dialog ${fmtSigned(data.summary.dialog_delta)} · Sel ${fmtSigned(data.summary.sel_pad_total)} · Hub ${fmtSigned(data.summary.hub_delta)}`}
+                      Visits {fmtSigned(data.summary.gp_delta)} · Sel {fmtSigned(data.summary.sel_delta)} · Hub {fmtSigned(data.summary.hub_delta)}
+                    </div>
+                    <div className="small muted mono">
+                      Dialog {fmtSigned(data.summary.dialog_delta)} · Faster {data.summary.stars_faster} · Tied {data.summary.stars_tied} · Slower {data.summary.stars_slower}
                     </div>
                   </div>
 
@@ -625,7 +642,7 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
                       </div>
                       <div className={`kpi-val mono ${deltaClass(featuredStar.delta.gp)}`}>
                         {fmtSigned(featuredStar.delta.gp)}
-                        <span className="kpi-sub"> visit gameplay (#{featuredStar.index})</span>
+                        <span className="kpi-sub"> visit (#{featuredStar.index})</span>
                       </div>
                       <div className="small muted">{featuredStar.delta.version_note || `${featuredStar.key} · L${featuredStar.level}A${featuredStar.area}`}</div>
                       <div className="kpi-chips">
@@ -816,10 +833,10 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
                         <tr>
                           <SortTh label="#" colKey="index" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title="Sort by run order" />
                           <SortTh label="Course & Star" colKey="course" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} title="Sort alphabetically by course and star" />
-                          <SortTh label={`${leftShort} Frame`} colKey="jp" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title={`Sort by ${leftShort} star-grab frame`} />
-                          <SortTh label={`${rightShort} Frame`} colKey="us" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title={`Sort by ${rightShort} star-grab frame`} />
-                          <SortTh label="Visit Δ" colKey="gp" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title={`Total gameplay visit delta (${leftShort} − ${rightShort})`} />
-                          <SortTh label="No-Dialog Δ" colKey="no_dialog" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title="Gameplay delta with all dialog / time-stop freeze frames removed" />
+                          <SortTh label={`${leftShort} End`} colKey="jp" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title={`Sort by ${leftShort} visit end (castle actionable or star grab)`} />
+                          <SortTh label={`${rightShort} End`} colKey="us" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title={`Sort by ${rightShort} visit end (castle actionable or star grab)`} />
+                          <SortTh label="Visit Δ" colKey="gp" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title="Spawn → castle actionable (includes star exit / death-exit savings). Hover a visit for star grab Δ. Non-exiting visits end at the grab." />
+                          <SortTh label="No-Dialog Δ" colKey="no_dialog" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title="Visit Δ minus dialog and time-stop freezes, including the exit save dialog" />
                           <SortTh label="Version Δ" colKey="version" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title="Version-based frame delta (0f for same-ROM comparisons)" />
                           <SortTh label="Optimised Δ" colKey="optimised" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} num title="Optimised movement / routing / tech delta (Visit Δ − Version Δ)" />
                           <SortTh label="Divergence" colKey="peak" sortBy={sortBy} sortDir={sortDir} onSort={handleSort} title="Sort by peak 3D Mario separation" />
@@ -854,17 +871,17 @@ export default function DeltaView({ initialState = {}, onStateChange, onOpenSolo
                                 </div>
                               </td>
                               {[s.jp, s.us].map((side, i) => (
-                                <td className="num mono" key={i}>
-                                  <div>{fmtN(side.star_frame)}</div>
+                                <td className="num mono" key={i} title={`Star grab f${fmtN(side.star_frame)} · Visit start f${fmtN(side.spawn_frame)} · Hub ${side.hub}f`}>
+                                  <div>{fmtN(visitEnd(side))}</div>
                                   <div className="small muted">
-                                    gp {side.gp ?? '—'}
+                                    visit {side.gp ?? '—'}
                                     {side.sel ? ` · sel ${side.sel}` : ''}
                                   </div>
                                 </td>
                               ))}
-                              <td className="num mono">
+                              <td className="num mono" title={visitTooltip(s)}>
                                 <span className={`delta-chip ${deltaClass(s.delta.gp)}`}>{fmtSigned(s.delta.gp)}</span>
-                                {s.jp.sel_pad !== 0 && !isSameRom && <div className="small pos-warn">sel {fmtSigned(s.jp.sel_pad)}</div>}
+                                {s.delta.sel !== 0 && <div className="small pos-warn">sel {fmtSigned(s.delta.sel)}</div>}
                               </td>
                               <td className="num mono" title={`Visit ${fmtSigned(s.delta.gp)} minus Dialog ${fmtSigned(s.delta.dialog)}`}>
                                 <span className={`delta-chip ${deltaClass(noDlg)}`}>{fmtSigned(noDlg)}</span>

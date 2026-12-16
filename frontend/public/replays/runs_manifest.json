@@ -130,7 +130,7 @@
    "left": "jp_vi",
    "right": "us_vi",
    "delta_json": "delta/pair_jp_vi_vs_us_vi.json",
-   "default_star": "SSL:0x01",
+   "default_star": "THI:0x40",
    "default_vi_visit": "V071",
    "frames_delta": 462,
    "vis_delta": 1002
@@ -140,7 +140,7 @@
    "left": "jp_vi",
    "right": "us_frames",
    "delta_json": "delta/pair_jp_vi_vs_us_frames.json",
-   "default_star": "SSL:0x01",
+   "default_star": "THI:0x40",
    "default_vi_visit": "V071",
    "frames_delta": 463,
    "vis_delta": 995
@@ -150,7 +150,7 @@
    "left": "jp_vi",
    "right": "us_7310m",
    "delta_json": "delta/pair_jp_vi_vs_us_7310m.json",
-   "default_star": "JRB:0x10",
+   "default_star": "THI:0x40",
    "default_vi_visit": "V071",
    "frames_delta": 369,
    "vis_delta": 841
@@ -170,7 +170,7 @@
    "left": "us_vi",
    "right": "us_7310m",
    "delta_json": "delta/pair_us_vi_vs_us_7310m.json",
-   "default_star": "SSL:0x01",
+   "default_star": "SSL:0x02",
    "default_vi_visit": "V054",
    "frames_delta": -93,
    "vis_delta": -161
@@ -180,7 +180,7 @@
    "left": "us_frames",
    "right": "us_7310m",
    "delta_json": "delta/pair_us_frames_vs_us_7310m.json",
-   "default_star": "SSL:0x01",
+   "default_star": "SSL:0x02",
    "default_vi_visit": "V054",
    "frames_delta": -94,
    "vis_delta": -154

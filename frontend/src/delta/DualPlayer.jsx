@@ -14,6 +14,7 @@ const EVENT_ICON = {
   dialog_tax: '💬',
   peak_pos_div: '🔥',
   star_grab: '★',
+  castle_actionable: '🏰',
 };
 
 function fmtSigned(n) {
@@ -310,16 +311,18 @@ export default function DualPlayer({
   const rightMountKey = config ? `${config.right.fileRel}::${config.right.version}::${romRevision}` : '';
 
   const visitLen = Math.max(1, config?.div?.visit_len || 1);
+  const leftLen = config?.div?.len_a ?? visitLen;
+  const rightLen = config?.div?.len_b ?? visitLen;
 
   // Real-N64 VI clock: cum[r] = VIs elapsed from the aligned spawn frame to +r frames on each side.
   // In VI-paced mode the master clock counts VIs; each pane shows the frame it has reached after that
   // many real VIs, so the run with less lag visibly pulls ahead during lag clusters.
   const viClock = useMemo(() => {
     if (!config || config.pair !== 'jp-us' || !leftLag || !rightLag) return null;
-    const cumL = buildViClock(leftLag, config.left.alignFrame, visitLen);
-    const cumR = buildViClock(rightLag, config.right.alignFrame, visitLen);
-    return { cumL, cumR, max: Math.max(cumL[visitLen], cumR[visitLen]) };
-  }, [config, leftLag, rightLag, visitLen]);
+    const cumL = buildViClock(leftLag, config.left.alignFrame, leftLen);
+    const cumR = buildViClock(rightLag, config.right.alignFrame, rightLen);
+    return { cumL, cumR, max: Math.max(cumL[leftLen], cumR[rightLen]) };
+  }, [config, leftLag, rightLag, leftLen, rightLen]);
   const viMode = syncMode === 'vi' && Boolean(viClock);
   const posMax = viMode ? viClock.max : visitLen;
   // Master position <-> per-pane relative frames.
@@ -327,18 +330,20 @@ export default function DualPlayer({
     (pos) => {
       if (!viMode) {
         const r = Math.max(0, Math.min(visitLen, Math.round(pos)));
-        return { l: r, r };
+        return { l: Math.min(leftLen, r), r: Math.min(rightLen, r) };
       }
       return { l: frameAtVi(viClock.cumL, pos), r: frameAtVi(viClock.cumR, pos) };
     },
-    [viMode, viClock, visitLen],
+    [viMode, viClock, visitLen, leftLen, rightLen],
   );
-  const posFromLeftRel = useCallback(
+  const posFromRel = useCallback(
     (rel) => {
       const r = Math.max(0, Math.min(visitLen, Math.round(rel)));
-      return viMode ? viClock.cumL[r] : r;
+      if (!viMode) return r;
+      if (r === visitLen) return viClock.max;
+      return leftLen === visitLen ? viClock.cumL[r] : viClock.cumR[r];
     },
-    [viMode, viClock, visitLen],
+    [viMode, viClock, visitLen, leftLen],
   );
 
   const leftInitStartRef = useRef({ key: '', start: 0, land: 0, vend: 0 });
@@ -347,7 +352,7 @@ export default function DualPlayer({
       key: leftMountKey,
       start: config.left.alignFrame,
       land: config.left.safeLand,
-      vend: config.left.alignFrame + visitLen,
+      vend: config.left.alignFrame + leftLen,
     };
   }
   const rightInitStartRef = useRef({ key: '', start: 0, land: 0, vend: 0 });
@@ -356,7 +361,7 @@ export default function DualPlayer({
       key: rightMountKey,
       start: config.right.alignFrame,
       land: config.right.safeLand,
-      vend: config.right.alignFrame + visitLen,
+      vend: config.right.alignFrame + rightLen,
     };
   }
 
@@ -603,7 +608,6 @@ export default function DualPlayer({
     setLeftPrewarm(null);
     setRightPrewarm(null);
     posRef.current = 0;
-    const vLen = Math.max(1, config.div?.visit_len || 1);
     barrierRef.current = {
       pos: 0,
       leftTarget: config.left.alignFrame,
@@ -617,7 +621,7 @@ export default function DualPlayer({
         frame: config.left.alignFrame,
         safeLand: config.left.safeLand,
         visitStart: config.left.alignFrame,
-        visitEnd: config.left.alignFrame + vLen,
+        visitEnd: config.left.alignFrame + leftLen,
         playAfter: false,
       });
     }
@@ -627,23 +631,23 @@ export default function DualPlayer({
         frame: config.right.alignFrame,
         safeLand: config.right.safeLand,
         visitStart: config.right.alignFrame,
-        visitEnd: config.right.alignFrame + vLen,
+        visitEnd: config.right.alignFrame + rightLen,
         playAfter: false,
       });
     }
-  }, [star?.key, config, activeUnmerged?.id, leftStatus, rightStatus, sendCmd]);
+  }, [star?.key, config, activeUnmerged?.id, leftLen, rightLen, leftStatus, rightStatus, sendCmd]);
 
   if (!config) return null;
 
   const div = config.div;
   const leftRel = leftState ? leftState.frame - config.left.alignFrame : 0;
   const rightRel = rightState ? rightState.frame - config.right.alignFrame : 0;
-  const currentRel = Math.max(0, Math.min(visitLen, leftState ? leftRel : rightRel));
+  const currentRel = Math.max(0, Math.min(visitLen, Math.max(leftRel, rightRel)));
   // Master clock position shown on the scrubber (VIs in VI-paced mode).
   const currentPos = viMode
     ? Math.max(
-        leftState ? viClock.cumL[Math.max(0, Math.min(visitLen, leftRel))] : 0,
-        rightState ? viClock.cumR[Math.max(0, Math.min(visitLen, rightRel))] : 0,
+        leftState ? viClock.cumL[Math.max(0, Math.min(leftLen, leftRel))] : 0,
+        rightState ? viClock.cumR[Math.max(0, Math.min(rightLen, rightRel))] : 0,
       )
     : currentRel;
 
@@ -655,13 +659,13 @@ export default function DualPlayer({
     leftStatus !== 'ready'
       ? 1
       : leftPrewarm
-        ? Math.max(0, Math.min(1, (leftPrewarm.cachedThrough - config.left.alignFrame) / visitLen))
+        ? Math.max(0, Math.min(1, (leftPrewarm.cachedThrough - config.left.alignFrame) / leftLen))
         : 0;
   const rightCacheFrac =
     rightStatus !== 'ready'
       ? 1
       : rightPrewarm
-        ? Math.max(0, Math.min(1, (rightPrewarm.cachedThrough - config.right.alignFrame) / visitLen))
+        ? Math.max(0, Math.min(1, (rightPrewarm.cachedThrough - config.right.alignFrame) / rightLen))
         : 0;
   const cachedFrac = anyReady ? Math.min(leftCacheFrac, rightCacheFrac) : 0;
   const cachedStatesCount = Math.min(
@@ -692,7 +696,7 @@ export default function DualPlayer({
       sendCmd('right', { cmd: 'seek', frame: rightTarget, safeLand: config.right.safeLand, playAfter: false });
     }
   };
-  const seekBothRel = (rel, playAfter = false) => seekBothPos(posFromLeftRel(rel), playAfter);
+  const seekBothRel = (rel, playAfter = false) => seekBothPos(posFromRel(rel), playAfter);
 
   // Are both panes exactly where the master clock says they should be?
   const inSync = (() => {
@@ -839,7 +843,11 @@ export default function DualPlayer({
         {viMode && leftState && rightState && (
           <span className="mono small vi-clock-readout" data-testid="vi-clock-readout" title="VI-paced real-time sync: both panes show where each run is after the same number of real N64 VIs">
             ⏱ +{Math.round(currentPos).toLocaleString('en-US')} VIs ({(currentPos / 60).toFixed(2)}s) ·{' '}
-            {leftRel === rightRel ? (
+            {leftRel === leftLen && rightRel === rightLen ? (
+              'Both visits finished'
+            ) : leftRel === leftLen || rightRel === rightLen ? (
+              `${leftRel === leftLen ? config.left.shortLabel : config.right.shortLabel} finished`
+            ) : leftRel === rightRel ? (
               'even'
             ) : (
               <b className={leftRel > rightRel ? 'pos-fast' : 'pos-slow'}>
@@ -1034,7 +1042,7 @@ export default function DualPlayer({
         <button onClick={() => stepBoth(1)} disabled={!anyReady || anySeeking} title="Step both forward 1 frame">
           +1f
         </button>
-        <button onClick={() => seekBothRel(0, false)} disabled={!anyReady} title="Restart this visit at spawn frame">
+        <button onClick={() => seekBothRel(0, false)} disabled={!anyReady} title="Return to the start of this visit">
           ↺ Restart Visit
         </button>
         <div className="seg-group" role="group" aria-label="Playback speed">
@@ -1053,7 +1061,7 @@ export default function DualPlayer({
           <button
             className={`seg-btn${!viMode ? ' active' : ''}`}
             onClick={() => onSyncModeChange?.('frames')}
-            title="Input-frame lockstep: both panes show the same relative input frame"
+            title="Advance both panes together until each reaches its own visit end"
             data-testid="sync-frames-btn"
           >
             Frame lockstep

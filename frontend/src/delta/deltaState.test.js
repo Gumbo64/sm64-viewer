@@ -322,3 +322,80 @@ test('no hardcoded run frame counts, deltas or featured stars remain in src/delt
     for (const re of banned) assert.ok(!re.test(text), `${name} still contains ${re}`);
   }
 });
+
+test('swapping runs keeps the star grab and castle landing distinct, including opposite signs', () => {
+  const raw = {
+    left_run: { id: 'a' },
+    right_run: { id: 'b' },
+    summary: { gp_star_delta: 120, exit_delta: -139, gp_delta: -19, sel_delta: 1 },
+    stars: [{
+      jp: { actionable_frame: 742 },
+      us: { actionable_frame: 761 },
+      delta: { gp_star: 120, exit: -139, gp: -19, sel: 1 },
+      divergence: {
+        len_a: 642,
+        len_b: 661,
+        events: [
+          { kind: 'star_grab', label: 'Star grab (+120f)', a_frame: 610, b_frame: 490 },
+          { kind: 'castle_actionable', label: 'Castle actionable (-19f)', a_frame: 742, b_frame: 761 },
+        ],
+      },
+    }],
+  };
+  const { stars: [row], summary } = flipDeltaPayload(raw);
+  assert.deepEqual([summary.gp_star_delta, summary.exit_delta, summary.gp_delta, summary.sel_delta], [-120, 139, 19, -1]);
+  assert.deepEqual([row.delta.gp_star, row.delta.exit, row.delta.gp, row.delta.sel], [-120, 139, 19, -1]);
+  assert.equal(row.jp.actionable_frame, 761);
+  assert.deepEqual(row.divergence.events.map((e) => [e.label, e.a_frame, e.b_frame]), [
+    ['Star grab (-120f)', 490, 610],
+    ['Castle actionable (+19f)', 761, 742],
+  ]);
+});
+
+test('published visits partition each movie through Grand Star and the player reaches both endpoints', () => {
+  const read = (file) => JSON.parse(fs.readFileSync(path.join(here, '../../public', file), 'utf8'));
+  const manifest = read('replays/runs_manifest.json');
+  for (const pair of manifest.pairs) {
+    const data = read(pair.delta_json);
+    assert.equal(data.stars.length, 121);
+    assert.equal(data.default_star, pair.default_star);
+    for (const [key, run] of [['jp', data.left_run], ['us', data.right_run]]) {
+      // Matched keys can occur in different orders on different ROMs.
+      const sides = data.stars.map((star) => star[key]).sort((a, b) => a.star_frame - b.star_frame);
+      let elapsed = 0;
+      for (const side of sides) {
+        assert.equal(side.hub, (side.load_frame ?? elapsed) - elapsed);
+        assert.equal(side.sel, side.spawn_frame - (side.load_frame ?? elapsed));
+        assert.equal(side.gp_star, side.star_frame - side.spawn_frame);
+        assert.equal(side.exits_course, side.actionable_frame != null);
+        assert.equal(side.exit, side.exits_course ? side.actionable_frame - side.star_frame : null);
+        assert.equal(side.gp, side.gp_star + (side.exit ?? 0));
+        elapsed += side.hub + side.sel + side.gp;
+        assert.equal(elapsed, side.actionable_frame ?? side.star_frame);
+      }
+      assert.equal(elapsed, run.grand_star_frame);
+    }
+
+    let total = 0;
+    for (const { jp, us, delta, divergence: div } of data.stars) {
+      assert.equal(delta.gp, delta.gp_star + (delta.exit ?? 0));
+      assert.equal(delta.gp, delta.dialog + delta.no_dialog);
+      assert.equal(delta.gp, delta.version + delta.optimised);
+      assert.equal(delta.dialog, div.time_stop_a - div.time_stop_b);
+      assert.equal(delta.visit_total, delta.hub + delta.sel + delta.gp);
+      total += delta.visit_total;
+      assert.deepEqual([div.len_a, div.len_b, div.visit_len], [jp.gp, us.gp, Math.max(jp.gp, us.gp)]);
+      const grab = div.events.find((e) => e.kind === 'star_grab');
+      const land = div.events.find((e) => e.kind === 'castle_actionable');
+      assert.deepEqual([grab.a_frame, grab.b_frame], [jp.star_frame, us.star_frame]);
+      assert.equal(Boolean(land), jp.exits_course && us.exits_course);
+      if (land) {
+        assert.deepEqual([land.a_frame, land.b_frame], [jp.actionable_frame, us.actionable_frame]);
+        assert.ok(land.rel_frame > grab.rel_frame);
+      }
+    }
+    assert.equal(total, data.summary.grand_star_delta);
+    assert.equal(total, data.summary.gp_delta + data.summary.sel_delta + data.summary.hub_delta);
+    assert.equal(total, pair.frames_delta);
+  }
+});
