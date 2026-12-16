@@ -3,7 +3,8 @@ import RomGate, { RomDialog } from './components/RomGate';
 import { useRoms } from './lib/romContext';
 import ReplayPicker from './components/ReplayPicker';
 import VersionSwitch from './components/VersionSwitch';
-import { Player, Viewer, parseReplay } from 'sm64-binds-frontend/replay';
+import ObjectViewer from './components/ObjectViewer';
+import { Player, Viewer, parseReplay, regionAt } from 'sm64-binds-frontend/replay';
 import TreeView from './components/TreeView';
 import OssView from './oss/OssView';
 import Oss2View from './oss2/Oss2View';
@@ -192,6 +193,7 @@ function Main() {
         ...(runId ? { run: runId } : { m64: url }),
         start: start0 || undefined,
         land: land0 > 0 ? land0 : undefined,
+        obj: new URLSearchParams(window.location.search).get('obj')?.trim(),
         title: runId ? undefined : title || undefined,
         version: runId ? undefined : (got.wanted ?? got.version),
         ...back,
@@ -512,6 +514,32 @@ function Main() {
         playerOptions={backTo?.back === 'evo' ? { headless: false } : undefined}
         backLabel={backTo ? ({ oss: '← Cells', oss2: '← Venturi', venturi: '← Venturi', routes: '← Route', ar: '← Session', evo: '← Evolution', delta: '← Compare' }[backTo.back] ?? '← Tree') : '← Replays'}
         makePlayer={makePlayer}
+        panelExtra={(view) => {
+          const region = regionAt(replay.regions, view?.frame);
+          return (
+            <>
+              <ObjectViewer player={player.current} view={view} shareable={!!replay.source} />
+              {replay.regions.length > 0 && (
+                <>
+                  <h3>Regions</h3>
+                  <ul className="events regions">
+                    {replay.regions.map((r) => (
+                      <li key={`${r.from}-${r.label}`} className={r === region ? 'current' : undefined}>
+                        <button className="link" title={r.note} onClick={() => {
+                          const p = player.current;
+                          if (view && p && !p.seek(r.from)) rewind(r.from, p.speed, p.playing);
+                        }}>
+                          <span className="swatch" style={{ background: r.color }} />
+                          <span className="mono">{r.from}</span> {r.label}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </>
+          );
+        }}
         topbarExtra={(view) => (
           <>
             <VersionSwitch running={(view && player.current?.get_version()) || version} stored={stored} onPick={swap} />
