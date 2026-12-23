@@ -4,6 +4,8 @@ import { useRoms } from './lib/romContext';
 import ReplayPicker from './components/ReplayPicker';
 import VersionSwitch from './components/VersionSwitch';
 import ObjectViewer from './components/ObjectViewer';
+import VisualControls from './components/VisualControls';
+import { createVisualControls } from './lib/freecam';
 import { Player, Viewer, parseReplay, regionAt } from 'sm64-binds-frontend/replay';
 import TreeView from './components/TreeView';
 import OssView from './oss/OssView';
@@ -17,14 +19,55 @@ import { deltaStateToQuery, fetchRunsManifest, getRun, readDeltaState, readRunLi
 import EmbedPlayer from './delta/EmbedPlayer';
 import { savePending, takePending } from './lib/pending';
 import { regionsFor } from './lib/regions';
-import { VERSION_LABEL, VERSION_NAME, activateVersion, lastVersion } from './lib/roms';
-import { chooseVersion } from './lib/version';
-import { enhancePlayer } from './lib/safePlayer';
+import { VERSION_LABEL, VERSION_NAME, activateVersion, lastVersion, storedVersions } from './lib/roms';
+import { chooseVersion, m64Version } from './lib/version';
+import { enhancePlayer, fastForwardVisual } from './lib/safePlayer';
+import { fetchBytes, fetchBytesWithHeaders } from './lib/fetchBytes';
+import { dashboardClip, packedReplay, PACKED_FRAMES, parseStartFrame } from './lib/replayFrames';
+
+function movieInputs(buffer) {
+  return buffer.byteLength >= PACKED_FRAMES * 4 ? packedReplay(buffer) : parseReplay(buffer);
+}
 
 async function makeReplay(name, buffer, source) {
-  const { pads, header } = parseReplay(buffer);
+  const { pads, header } = movieInputs(buffer);
   if (pads.length === 0) throw new Error(`${name} has no input frames.`);
-  return { name, buffer, source, pads, header, regions: await regionsFor(source, pads.length) };
+  return { name, buffer, source, pads, header, regions: source?.startsWith('/m64/') ? [] : await regionsFor(source, pads.length) };
+}
+
+function isPortableStateBytes(buf) {
+  const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  if (u8.length < 8) return false;
+  const tag = String.fromCharCode(...u8.subarray(0, 8));
+  return tag === 'SM64PORT' || tag === 'SM64VISU';
+}
+
+// Visual build snapshots use Player's raw-state path. Portable snapshots
+// are translated by the engine and restore boot memory automatically.
+function playerState(bytes) {
+  return String.fromCharCode(...bytes.subarray(0, 8)) === 'SM64VISU' ? { raw: bytes, base: null } : bytes;
+}
+
+function isGzipBytes(buf) {
+  const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  return u8.length >= 2 && u8[0] === 0x1f && u8[1] === 0x8b;
+}
+
+function makeNeutralReplayBuffer(frames = 3600, rom = 'jp') {
+  const buf = new ArrayBuffer(1024 + frames * 4);
+  const u8 = new Uint8Array(buf);
+  const dv = new DataView(buf);
+  u8.set([0x4d, 0x36, 0x34, 0x1a], 0);
+  dv.setUint32(4, 3, true);
+  dv.setUint32(0x0c, frames * 2, true);
+  u8[0x15] = 1;
+  dv.setUint32(0x18, frames, true);
+  u8[0x1c] = 2;
+  dv.setUint32(0x20, 1, true);
+  const isUs = rom === 'us';
+  dv.setUint32(0xe4, isUs ? 0x635a2bff : 0x4eaa3d0e, true);
+  dv.setUint16(0xe8, isUs ? 0x0045 : 0x004a, true);
+  return buf;
 }
 
 function setQuery(params, { push = false } = {}) {
@@ -54,6 +97,15 @@ function compareLinkFor(manifest, run) {
   if (!other || other === run.id) return null;
   const metric = run.roles?.includes('vi') && !run.roles?.includes('frames') ? 'vi' : 'frames';
   return { href: `${BASE_URL}?compare=${run.id},${other}${metric === 'vi' ? '&metric=vi' : ''}`, label: run.id === ref ? 'Compare vs US WR' : 'Compare vs Ref' };
+}
+
+// A tick can advance multiple frames before emitting the displayed state.
+// Only the solo viewer records them, including muted steps during a seek.
+class SoloPlayer extends Player {
+  advance() {
+    super.advance();
+    this.visuals?.sampleTrail();
+  }
 }
 
 function Main() {
@@ -135,7 +187,7 @@ function Main() {
   useEffect(() => {
     setSiblingTwin(null);
     const src = replay?.source;
-    if (!src || currentRun || !/\.m64$/i.test(src) || /-mupen64plus\.m64$/i.test(src)) return undefined;
+    if (!src || src.startsWith('/m64/') || currentRun || !/\.m64$/i.test(src) || /-mupen64plus\.m64$/i.test(src)) return undefined;
     let cancelled = false;
     const twin = src.replace(/\.m64$/i, '-mupen64plus.m64');
     fetch(twin, { method: 'HEAD' })
@@ -177,20 +229,38 @@ function Main() {
     [stored],
   );
 
-  const loadUrl = useCallback(async (url, start0 = 0, title, from, asked, land0, runId) => {
+  const initialStateRef = useRef(null);
+  const stateInputRef = useRef(null);
+
+  const loadUrl = useCallback(async (url, requestedStart = 0, title, from, asked, land0, runId, stateUrl) => {
     setError(null);
     try {
-      const r = await fetch(url);
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const name = title ?? decodeURIComponent(url.split('/').pop() || 'replay.m64');
-      const rep = await makeReplay(name, await r.arrayBuffer(), url);
+      const start0 = parseStartFrame(requestedStart);
+      stateUrl = dashboardClip(url, start0, stateUrl).state;
+      let stateSnap = null;
+      if (stateUrl) {
+        stateSnap = await fetchSnapshot(stateUrl);
+      }
+      let rep;
+      if (url) {
+        const name = title ?? decodeURIComponent(url.split('/').pop() || 'replay.m64');
+        rep = await makeReplay(name, await fetchBytes(url), url);
+        if (start0 > rep.pads.length) throw new Error('Start frame is outside this replay.');
+      } else if (stateSnap) {
+        const name = title ?? decodeURIComponent((stateUrl || 'savestate.st').split('/').pop() || 'savestate.st');
+        rep = await makeReplay(name, makeNeutralReplayBuffer(Math.max(3600, start0 + 3600), asked || 'jp'), null);
+      } else {
+        throw new Error('No .m64 or valid portable savestate URL provided.');
+      }
       const back = from ?? backTo;
       if (from) setBackTo(from);
+      initialStateRef.current = stateSnap ? { bytes: stateSnap.bytes, frame: start0, snapFrame: stateSnap.frame } : null;
       const got = await start(rep, { frame: start0, speed: 1, playing: true }, asked);
       // The link keeps the version it asked for (or the file names), not a fallback.
       setQuery({
         // A published run keeps its clean `?run=<id>` deep link.
-        ...(runId ? { run: runId } : { m64: url }),
+        ...(runId ? { run: runId } : url ? { m64: url } : {}),
+        ...(stateUrl ? { state: stateUrl } : {}),
         start: start0 || undefined,
         land: land0 > 0 ? land0 : undefined,
         obj: new URLSearchParams(window.location.search).get('obj')?.trim(),
@@ -199,7 +269,7 @@ function Main() {
         ...back,
       });
     } catch (e) {
-      setError(`Couldn't load ${url}: ${e.message ?? e}`);
+      setError(`Couldn't load ${url || stateUrl}: ${e.message ?? e}`);
     }
   }, [backTo, start]);
 
@@ -215,7 +285,7 @@ function Main() {
         try {
           const rep = await makeReplay(pending.name, pending.buffer, pending.source);
           if (pending.backTo) setBackTo(pending.backTo);
-          await start(rep, { frame: pending.frame, speed: pending.speed, playing: pending.playing, exportJob: pending.exportJob }, pending.version, pending.wanted);
+          await start(rep, { frame: pending.frame, speed: pending.speed, playing: pending.playing, exportJob: pending.exportJob, visuals: pending.visuals }, pending.version, pending.wanted);
         } catch (e) {
           setError(String(e.message ?? e));
         }
@@ -232,14 +302,16 @@ function Main() {
           } catch (e) {
             setError(`Couldn't open ?run=${runLink.runId}: ${e.message ?? e}`);
           }
-        } else if (q.get('m64')) {
+        } else if (q.get('m64') || q.get('state') || q.get('st')) {
           await loadUrl(
-            q.get('m64'),
-            Number(q.get('start')) || 0,
+            q.get('m64') || null,
+            q.get('start'),
             q.get('title') || undefined,
             undefined,
             q.get('version'),
             landParam != null ? Number(landParam) : undefined,
+            undefined,
+            q.get('state') || q.get('st') || undefined,
           );
         }
       }
@@ -250,7 +322,27 @@ function Main() {
   const loadFile = async (file) => {
     setError(null);
     try {
-      const rep = await makeReplay(file.name, await file.arrayBuffer(), null);
+      const buf = await file.arrayBuffer();
+      if (isPortableStateBytes(buf)) {
+        const bytes = new Uint8Array(buf);
+        const p = player.current;
+        if (p && p.engine) {
+          if (p.pristine) p.engine.load_state(p.pristine);
+          p.loadState(playerState(bytes), p.frame || 0);
+          p.emit();
+          return;
+        }
+        initialStateRef.current = { bytes, frame: 0 };
+        const rep = await makeReplay(file.name, makeNeutralReplayBuffer(3600, version || lastVersion() || 'jp'), null);
+        setQuery({});
+        await start(rep, { frame: 0, speed: 1, playing: true }, version || lastVersion() || 'jp');
+        return;
+      }
+      if (file.name.toLowerCase().endsWith('.st') && isGzipBytes(buf)) {
+        throw new Error(`${file.name} is a Mupen64Plus N64 emulator .st snapshot (gzipped RDRAM), not a portable SM64 WASM savestate (SM64PORT). Use the dashboard's Instant Watch (auto-generated SM64PORT .st) or Save ⬇ .st from the viewer.`);
+      }
+      initialStateRef.current = null;
+      const rep = await makeReplay(file.name, buf, null);
       setQuery({});
       await start(rep, { frame: 0, speed: 1, playing: true });
     } catch (e) {
@@ -258,13 +350,18 @@ function Main() {
     }
   };
 
-  // Going backwards needs a fresh emulator: reload the page and fast-forward.
+  // The usual seek restores a checkpoint in place. A fallback reload for
+  // the same replay and ROM also carries the independent camera pose.
   // `exportJob` reopens the export dialog there (exporting from an earlier frame).
   const rewind = useCallback(
     async (frame, speed, playing, exportJob, toVersion = version) => {
       // A switch to another version is what the user wants from now on.
       const want = toVersion === version ? wanted : null;
-      await savePending({ name: replay.name, buffer: replay.buffer, source: replay.source, frame, speed, playing, exportJob, backTo, version: toVersion, wanted: want });
+      await savePending({
+        name: replay.name, buffer: replay.buffer, source: replay.source, frame, speed, playing, exportJob, backTo,
+        version: toVersion, wanted: want,
+        visuals: toVersion === version ? player.current?.visuals?.snapshot() : undefined,
+      });
       window.location.reload();
     },
     [replay, backTo, version, wanted],
@@ -322,19 +419,62 @@ function Main() {
   };
   const makePlayer = useCallback(
     (rep, onChange) => {
-      const p = new Player(rep.pads, onChange, backTo?.back === 'evo' ? { headless: false } : undefined);
-      const safe = enhancePlayer(p, { checkpointEvery: 120, rawMaxSpan: 3500 });
+      // Only the solo Viewer owns camera overrides. Sync on each emitted
+      // state, including a paused seek that lands back on the same frame.
+      let p;
+      const onView = (view) => {
+        p?.visuals?.syncZone(view?.state);
+        onChange(view);
+      };
+      p = new SoloPlayer(rep.pads, onView, backTo?.back === 'evo' ? { headless: false } : undefined);
+      // Server checkpoints always use the movie's recorded ROM.
+      const movie = m64Version(rep.buffer) === version ? rep.source : null;
+      const safe = enhancePlayer(p, {
+        checkpointEvery: 120,
+        rawMaxSpan: 3500,
+        movie,
+        onStepError: (err, f) => setError(`Emulator stopped at frame ${f}: ${err?.message ?? err}`),
+      });
       const landParam = new URLSearchParams(window.location.search).get('land');
       if (landParam != null) safe.setSafeLand(Number(landParam));
       const attach = p.attach.bind(p);
       p.attach = async (container) => {
         await attach(container);
+        if (p.dead) return;
+        p.visuals = createVisualControls(p, initial?.visuals);
         const got = p.get_version();
         if (got) await checkVersion.current(got);
+        const stInit = initialStateRef.current;
+        if (stInit?.bytes && p.engine) {
+          try {
+            if (p.pristine) p.engine.load_state(p.pristine);
+            const snapshot = playerState(stInit.bytes);
+            const initFrame = stInit.frame || 0;
+            const snapFrame =
+              Number.isInteger(stInit.snapFrame) && stInit.snapFrame >= 0 && stInit.snapFrame <= initFrame
+                ? stInit.snapFrame
+                : initFrame;
+            p.loadState(snapshot, snapFrame);
+            if (snapFrame < initFrame) {
+              // Start at this exact snapshot and sample each intervening step.
+              // A normal seek() could select a different checkpoint or worker.
+              p.seekTarget = initFrame;
+              await p.runSeek();
+              if (p.dead) return;
+              if (p.lastStepError) throw p.lastStepError;
+            }
+            const rawInit = p.saveState();
+            safe.setInitialState(rawInit || snapshot, initFrame);
+          } catch (e) {
+            setError(`Instant savestate load failed (falling back to replay seek): ${e.message ?? e}`);
+          }
+          initialStateRef.current = null;
+        }
+        p.emit();
       };
       return (player.current = p);
     },
-    [backTo?.back],
+    [backTo?.back, version, initial?.visuals],
   );
   if (import.meta.env.DEV) window.sm64viewer = { player, version };
 
@@ -543,6 +683,49 @@ function Main() {
         topbarExtra={(view) => (
           <>
             <VersionSwitch running={(view && player.current?.get_version()) || version} stored={stored} onPick={swap} />
+            {player.current?.visuals && <VisualControls controls={player.current.visuals} />}
+            <button
+              className="download-m64-btn secondary"
+              type="button"
+              title="Export portable WASM savestate (.st) at current frame for instant zero-wait loading"
+              onClick={() => {
+                const p = player.current;
+                if (!p?.engine?.export_portable_state) return;
+                try {
+                  const bytes = p.engine.export_portable_state();
+                  const blob = new Blob([bytes], { type: 'application/octet-stream' });
+                  const a = document.createElement('a');
+                  a.href = URL.createObjectURL(blob);
+                  const base = (replay?.name || 'sm64').replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/\.m64$/i, '');
+                  a.download = `${base}_f${p.frame || 0}.st`;
+                  a.click();
+                  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+                } catch (e) {
+                  setError(`Could not export savestate here: ${e.message ?? e}`);
+                }
+              }}
+            >
+              ⬇ .st
+            </button>
+            <button
+              className="download-m64-btn secondary"
+              type="button"
+              title="Load a portable WASM savestate (.st) instantly without waiting"
+              onClick={() => stateInputRef.current?.click()}
+            >
+              ⬆ .st
+            </button>
+            <input
+              ref={stateInputRef}
+              type="file"
+              accept=".st,.sm64state,.state,.bin"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) loadFile(f);
+              }}
+            />
             {m64DownloadHref && (
               <a
                 className="download-m64-btn"
@@ -597,6 +780,327 @@ function Main() {
   );
 }
 
+// SDL can start with an already-running Web Audio context. Disconnect its
+// output once and prevent gesture-driven resume on this tile's context only.
+function silenceSdlAudio(engine) {
+  const sdl = engine.game?.SDL2 ?? engine.module?.SDL ?? window.SDL;
+  const ctx = sdl?.audioContext;
+  if (!ctx) return;
+  sdl.audio?.scriptProcessorNode?.disconnect();
+  if (sdl.audio?.silenceTimer != null) clearInterval(sdl.audio.silenceTimer);
+  ctx.resume = () => Promise.resolve();
+  ctx.suspend().catch(() => {}); // The iframe might already be closing.
+}
+
+// A looping tile needs only its starting snapshot. Avoid a trail, background
+// seek worker and framebuffer copies for every simultaneously visible game.
+class TilePlayer extends Player {
+  setAudio() {
+    // Player.tick normally enables audio again at 1x.
+    super.setAudio(false);
+  }
+  loadState(state, frame) {
+    super.loadState(state, frame);
+    // Restoring WASM memory can restore an enabled audio flag on every loop.
+    this.engine.set_audio_enabled(0);
+  }
+  stepGame(pad) {
+    try {
+      super.stepGame(pad);
+    } catch (err) {
+      this.pause();
+      this.debt = 0;
+      this.seekTarget = null;
+      this.onStepError?.(err);
+    }
+  }
+  checkpoint() {}
+  hopTrail() {}
+  capture() {}
+}
+
+async function fetchSnapshot(url) {
+  const { buffer, headers } = await fetchBytesWithHeaders(url);
+  const bytes = new Uint8Array(buffer);
+  if (!isPortableStateBytes(bytes)) throw new Error('Expected a portable savestate.');
+  const hdrFrame = headers?.get('X-SM64-Frame');
+  const parsedFrame = hdrFrame != null && hdrFrame !== '' ? Number(hdrFrame) : NaN;
+  const frame = Number.isInteger(parsedFrame) && parsedFrame >= 0 ? parsedFrame : null;
+  return { bytes, frame };
+}
+
+function GameTile({ query }) {
+  const box = useRef(null);
+  const bar = useRef(null);
+  const [message, setMessage] = useState('Loading replay…');
+
+  useEffect(() => {
+    let cancelled = false;
+    let current = 0;
+    let pending = 0;
+    let watch;
+    let player;
+    let paused = false;
+    let ready = false;
+    let attachment = Promise.resolve();
+
+    function onMessage(event) {
+      if (event.source !== window.parent || event.origin !== location.origin) return;
+      const data = event.data;
+      if (data?.type === 'sm64-tile-load' && typeof data.query === 'string') {
+        const next = new URLSearchParams(data.query);
+        if (!next.has('watch') || next.has('slot') || next.get('embed') !== '1') return;
+        window.history.replaceState(null, '', '?' + next);
+        paused = false;
+        load(next);
+        return;
+      }
+      if (data?.type !== 'sm64-tile-pause' || typeof data.paused !== 'boolean') return;
+      paused = data.paused;
+      if (ready) paused ? player.pause() : player.play();
+    }
+
+    function disposePlayer() {
+      const canvas = player?.canvas;
+      try {
+        player?.dispose();
+      } finally {
+        player = null;
+        const gl = canvas?.getContext('webgl2') || canvas?.getContext('webgl');
+        if (gl && !gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext();
+      }
+    }
+
+    function shutdown() {
+      if (cancelled) return;
+      cancelled = true;
+      window.removeEventListener('message', onMessage);
+      window.removeEventListener('pagehide', shutdown);
+      window.removeEventListener('beforeunload', shutdown);
+      delete window.__sm64Embed;
+      disposePlayer();
+    }
+
+    window.addEventListener('message', onMessage);
+    window.addEventListener('pagehide', shutdown);
+    window.addEventListener('beforeunload', shutdown);
+    // A gallery click can precede this iframe's first React effect.
+    if (window.parent !== window) window.parent.postMessage({ type: 'sm64-tile-ready' }, location.origin);
+
+    // Let previous responses drain. Only the most recent click may install
+    // pads, change the game, update the progress bar or report an error.
+    function load(q) {
+      const id = ++current;
+      pending++;
+      watch = q.get('watch');
+      ready = false;
+      delete window.__sm64Embed;
+      if (player) {
+        player.pause();
+        player.onChange = null;
+        player.seekTarget = null;
+      }
+      setMessage('Loading replay…');
+      bar.current.style.transform = 'scaleX(0)';
+      delete bar.current.parentElement.dataset.phase;
+      const stale = () => cancelled || current !== id;
+      boot(q, stale).catch(error => {
+        if (!stale()) setMessage(error?.message ?? String(error));
+      }).finally(() => {
+        // An old download may finish after the new clip is already playing.
+        // The dashboard can safely release a hidden frame once all have drained.
+        pending--;
+        if (!pending && !cancelled && watch && window.parent !== window) {
+          window.parent.postMessage({ type: 'sm64-tile-settled', watch }, location.origin);
+        }
+      });
+    }
+
+    async function boot(q, stale) {
+      const movie = q.get('m64');
+      const start = parseStartFrame(q.get('start'));
+      const { state, suffix } = dashboardClip(movie, start, q.get('state') || q.get('st'));
+      const version = q.get('version') === 'us' ? 'us' : 'jp';
+      const speed = Number(q.get('speed'));
+      const loop = q.get('loop') === '1';
+      const versions = await storedVersions();
+      if (stale()) return;
+      if (!versions.includes(version)) {
+        setMessage(`Add the ${VERSION_LABEL[version]} ROM in the full viewer ↗ then reopen this tile.`);
+        return;
+      }
+      if (!movie && !state) throw new Error('Choose a replay or portable state.');
+      const playStart = movie ? start : 0;
+      // A dashboard loop always restores the snapshot at playStart. Keep the
+      // original frame numbering but download only the samples it can play.
+      const inputs = suffix || movie;
+      const [buffer, snapshot] = await Promise.all([
+        inputs ? fetchBytes(inputs) : makeNeutralReplayBuffer(600, version),
+        state ? fetchSnapshot(state) : null,
+      ]);
+      if (stale()) return;
+      const { pads } = suffix ? packedReplay(buffer, playStart) : movieInputs(buffer);
+      if (playStart >= pads.length) throw new Error('Start frame is outside this replay.');
+
+      // One engine per tile. Clicks during initial activation share that boot,
+      // even if the first clip's data has already been superseded.
+      async function attach() {
+        if (stale()) return;
+        disposePlayer();
+        await activateVersion(version);
+        if (cancelled) return;
+        const next = new TilePlayer(pads, null, { headless: false });
+        try {
+          await next.attach(box.current);
+          silenceSdlAudio(next.engine);
+          if (next.get_version() !== version) throw new Error('ROM changed while starting replay.');
+          // For switches back to a power-on movie with no supplied snapshot.
+          if (q.has('watch')) next.pristine = next.engine.save_state();
+          next.resolution?.set({ id: '320x240', kind: 'fixed', w: 320, h: 240, label: '320 × 240' });
+        } catch (error) {
+          next.dispose();
+          throw error;
+        }
+        player = next;
+        if (cancelled) disposePlayer();
+      }
+      // The bindings share a current ROM in IndexedDB across JP and US tiles.
+      function ensurePlayer() {
+        if (stale() || player?.get_version() === version) return;
+        return navigator.locks ? navigator.locks.request('sm64-tile-boot', attach) : attach();
+      }
+      attachment = attachment.then(ensurePlayer, ensurePlayer);
+      await attachment;
+      if (stale()) return;
+
+      player.pads = pads;
+      player.events = [];
+      player.evThrough = 0;
+      player.onStepError = null;
+      player.setSpeed([1, 2, 4].includes(speed) ? speed : 1);
+
+      async function installSnapshot(snap) {
+        const snapFrame =
+          snap && Number.isInteger(snap.frame) && snap.frame >= 0 && snap.frame <= playStart && pads[snap.frame] !== undefined
+            ? snap.frame
+            : playStart;
+        player.loadState(playerState(snap.bytes), snapFrame);
+        player.resolution?.apply();
+        if (snapFrame < playStart) {
+          const ok = await fastForwardVisual(player, playStart, { stale });
+          if (!ok || stale()) return null;
+          player.engine.set_audio_enabled(0);
+          return { raw: player.engine.save_state(), base: null };
+        }
+        return playerState(snap.bytes);
+      }
+
+      let restart = null;
+      if (snapshot) {
+        restart = await installSnapshot(snapshot);
+        if (stale()) return;
+      } else if (player.pristine) {
+        player.loadState({ raw: player.pristine, base: null }, 0);
+        player.resolution?.apply();
+      }
+      if (!snapshot && playStart) {
+        // Seek only once for links without a portable state.
+        await new Promise(resolve => {
+          player.onChange = view => {
+            if (!view.seeking) resolve();
+          };
+          player.seek(playStart);
+        });
+        if (stale()) return;
+        restart = { raw: player.engine.save_state(), base: null };
+      } else if (!snapshot) {
+        restart = { raw: player.engine.save_state(), base: null };
+      }
+      // Phase endpoints count pads from the tile's start, including on loop resets.
+      const total = pads.length - playStart;
+      const p0 = Number(q.get('p0') || NaN);
+      const p1 = Number(q.get('p1') || NaN);
+      const phased = Number.isInteger(p0) && Number.isInteger(p1) && 0 <= p0 && p0 < p1 && p1 <= total;
+      const track = bar.current.parentElement;
+      if (phased) {
+        track.style.setProperty('--p0', `${100 * p0 / total}%`);
+        track.style.setProperty('--p1', `${100 * p1 / total}%`);
+      }
+      const updateBar = () => {
+        if (stale() || !bar.current) return;
+        const frame = Math.max(0, Math.min(total, player.frame - playStart));
+        bar.current.style.transform = `scaleX(${(frame / total).toFixed(4)})`;
+        if (!phased) return;
+        // The full bar at EOF still represents the last pad. Don't flash
+        // AFTER RANGE on loops that have no coast frames (p1 === total).
+        const pad = Math.min(frame, total - 1);
+        const phase = pad < p0 ? 'before' : pad < p1 ? 'inside' : 'after';
+        if (track.dataset.phase === phase) return;
+        track.dataset.phase = phase;
+        if (window.parent !== window) {
+          window.parent.postMessage({ type: 'sm64-tile-phase', phase, frame, total, watch }, location.origin);
+        }
+      };
+      let safeRecovered = false;
+      player.onStepError = (err) => {
+        if (stale()) return;
+        if (!safeRecovered && state && /^\/api\/st-for\//.test(state) && !/[?&]safe=1(?:&|$)/.test(state)) {
+          safeRecovered = true;
+          const safeUrl = `${state}${state.includes('?') ? '&' : '?'}safe=1`;
+          setMessage('Loading replay…');
+          fetchSnapshot(safeUrl)
+            .then(async (safeSnap) => {
+              if (stale()) return;
+              const safeRestart = await installSnapshot(safeSnap);
+              if (stale() || !safeRestart) return;
+              restart = safeRestart;
+              updateBar();
+              setMessage('');
+              if (!paused) player.play();
+            })
+            .catch((recoverErr) => {
+              if (!stale()) setMessage(recoverErr?.message ?? String(recoverErr));
+            });
+          return;
+        }
+        setMessage(`Replay error at f${player.frame}: ${err?.message ?? err}`);
+      };
+      if (loop) {
+        player.onChange = () => {
+          updateBar();
+          if (!player.ended) return;
+          // Paint the full bar once before resetting to the first frame.
+          requestAnimationFrame(() => {
+            if (stale() || !restart) return;
+            player.loadState(restart, playStart);
+            player.resolution?.apply();
+            updateBar();
+            if (!paused) player.play();
+          });
+        };
+      } else {
+        player.onChange = updateBar;
+      }
+      updateBar();
+      ready = true;
+      if (!paused) player.play();
+      window.__sm64Embed = { player, version };
+      setMessage('');
+    }
+
+    load(new URLSearchParams(query));
+    return shutdown;
+  }, [query]);
+
+  return (
+    <div className="game-tile">
+      <div className="game-tile-stage" ref={box} />
+      <div className="game-tile-progress" aria-hidden="true"><div ref={bar} /></div>
+      {message && <span role="status">{message}</span>}
+    </div>
+  );
+}
+
 export default function App() {
   const [routeSearch, setRouteSearch] = useState(() => window.location.search);
   useEffect(() => {
@@ -607,7 +1111,8 @@ export default function App() {
 
   const q = new URLSearchParams(routeSearch);
   if (q.get('embed') === '1') {
-    return <EmbedPlayer />;
+    // Comparison and Venturi slots keep their parent-controlled protocol.
+    return q.has('slot') ? <EmbedPlayer /> : <GameTile query={routeSearch} />;
   }
   if ((q.has('delta') || q.has('compare')) && !q.get('m64') && !q.get('run')) {
     const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');

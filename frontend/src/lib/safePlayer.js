@@ -14,6 +14,9 @@
 //      down to ~2ms / ~200KB, enabling dense 30-frame save states across the
 //      entire visit timeline!
 
+import { fetchBytesWithHeaders } from './fetchBytes.js';
+import { dashboardToken, PACKED_FRAMES } from './replayFrames.js';
+
 const RAW_MAGIC_BYTES = [0x53, 0x4d, 0x36, 0x34, 0x56, 0x49, 0x53, 0x55]; // "SM64VISU"
 const DELTA_VERSION = 2;
 const PAGE = 4096;
@@ -48,7 +51,7 @@ export function resolveCheckpointPolicy(opts = {}, constrained = isConstrainedDe
   return { checkpointEvery, maxCheckpoints, maxRawBases, prewarmEnabled, sliceMs, sliceDelayMs };
 }
 
-function muteCanvas(canvas) {
+export function muteCanvas(canvas) {
   let gl = null;
   try {
     gl = canvas?.getContext('webgl2') || canvas?.getContext('webgl');
@@ -69,6 +72,41 @@ function muteCanvas(canvas) {
     gl.drawArrays = saved.drawArrays;
     gl.clear = saved.clear;
   };
+}
+
+/**
+ * Step a visual Player forward from its current frame to `targetFrame` in small
+ * muted slices so the browser stays responsive while traversing a safe pre-course
+ * Castle Hub landing frame into a course.
+ */
+export async function fastForwardVisual(player, targetFrame, { stale = () => false, sliceMs = 14 } = {}) {
+  if (!player?.engine || targetFrame <= player.frame) return !stale();
+  const unmute = muteCanvas(player.canvas);
+  const prevAudio = player.audio;
+  try {
+    player.setAudio?.(false);
+    while (player.frame < targetFrame) {
+      if (stale()) return false;
+      const t0 = performance.now();
+      while (player.frame < targetFrame && performance.now() - t0 < sliceMs) {
+        const pad = player.pads[player.frame];
+        if (!pad) return false;
+        player.engine.step_game(pad);
+        player.frame += 1;
+      }
+      if (player.frame < targetFrame) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+    }
+    if (stale()) return false;
+    player.state = player.engine.get_game_state();
+    player.rendered = false;
+    player.dirty = true;
+    return true;
+  } finally {
+    unmute();
+    if (prevAudio) player.setAudio?.(true);
+  }
 }
 
 /**
@@ -160,11 +198,12 @@ export function fastSaveRawState(engine, rawBases, maxRawBases = 2) {
  * pre-warming of the active visit window.
  */
 export function enhancePlayer(player, opts = {}) {
-  const { rawMaxSpan = 3500, onPrewarm = null } = opts;
+  const { rawMaxSpan = 3500, onPrewarm = null, onStepError = null } = opts;
   const { checkpointEvery, maxCheckpoints, maxRawBases, prewarmEnabled, sliceMs, sliceDelayMs } =
     resolveCheckpointPolicy(opts);
   let safeLandHint = null;
   let visitWindow = null; // { start, end } | null
+  let initialState = null; // { frame, state } | null
   let prewarmTimer = 0;
   let prewarmCursor = 0;
   const rawBases = new Map();
@@ -174,6 +213,33 @@ export function enhancePlayer(player, opts = {}) {
   player.workerTrail = false;
   player.fillDone = true;
   player.hopTrail = () => false;
+
+  // Use the dashboard's prefix cache for far jumps. The standard worker
+  // flattens the whole movie to three Int32s per frame and starts at power-on.
+  // Keep Player's normal seek cancellation, visual landing and short rewinds.
+  const token = dashboardToken(opts.movie);
+  if (token && player.pads.length >= PACKED_FRAMES) {
+    let generation = 0;
+    const stop = () => { generation++; };
+    player.headlessReady = true;
+    player.headless = {
+      ready: Promise.resolve(),
+      stop,
+      terminate: stop,
+      async run({ target }) {
+        const id = ++generation;
+        // Avoid queuing a full export for each pixel crossed during a drag.
+        await new Promise(resolve => setTimeout(resolve, 100));
+        if (id !== generation) return { cancelled: true };
+        const { buffer, headers } = await fetchBytesWithHeaders('/api/st-for/' + token + '?frame=' + target);
+        if (id !== generation) return { cancelled: true };
+        const hdrFrame = headers?.get('X-SM64-Frame');
+        const parsedFrame = hdrFrame != null ? Number(hdrFrame) : NaN;
+        const frame = Number.isInteger(parsedFrame) && parsedFrame >= 0 && parsedFrame <= target ? parsedFrame : target;
+        return { frame, start: frame, events: [], state: new Uint8Array(buffer) };
+      },
+    };
+  }
 
   if (player.trail) {
     player.trail.every = checkpointEvery;
@@ -195,7 +261,25 @@ export function enhancePlayer(player, opts = {}) {
       player.engine.load_state(player.pristine);
     }
     origLoad(state, frame);
+    if (!player.quiet) player.visuals?.refreshStill();
   };
+
+  // Guard WASM traps during stepGame so an unexpected runtime error stops cleanly
+  // instead of escaping requestAnimationFrame as an uncaught crash.
+  if (typeof player.stepGame === 'function') {
+    const origStep = player.stepGame.bind(player);
+    player.stepGame = (pad) => {
+      try {
+        origStep(pad);
+      } catch (err) {
+        player.pause?.();
+        player.debt = 0;
+        player.seekTarget = null;
+        player.lastStepError = err;
+        onStepError?.(err, player.frame);
+      }
+    };
+  }
 
   // When headless lands on a new visit, reset the raw delta bases cleanly and
   // capture a 100% bit-exact raw base snapshot right at the safe landing frame.
@@ -205,6 +289,7 @@ export function enhancePlayer(player, opts = {}) {
     player.rawBase = null;
     rawBases.clear();
     origLand(res);
+    player.visuals?.refreshStill();
     const raw = player.saveState();
     if (raw) player.trail.add(res.frame, raw);
     prewarmCursor = res.frame;
@@ -253,10 +338,21 @@ export function enhancePlayer(player, opts = {}) {
   };
 
   // If rewinding before any raw checkpoint (e.g. near frame 0), fall back to
-  // pristine frame 0 cleanly instead of returning false and stalling.
+  // the replay's initial savestate (for paired .st replays rooted at frame 0, or
+  // seeks at/after a pre-loaded start state) before pristine power-on frame 0.
   const origRewind = player.rewindTo.bind(player);
   player.rewindTo = (target) => {
     if (origRewind(target)) return true;
+    if (initialState && target >= initialState.frame) {
+      player.loadState(initialState.state, initialState.frame);
+      player.trail.states.set(initialState.frame, initialState.state);
+      return true;
+    }
+    if (initialState && initialState.frame === 0) {
+      player.loadState(initialState.state, 0);
+      player.trail.states.set(0, initialState.state);
+      return true;
+    }
     if (player.pristine && player.engine?.load_state) {
       player.trail.states.clear();
       player.rawBase = null;
@@ -268,6 +364,7 @@ export function enhancePlayer(player, opts = {}) {
       player.evThrough = 0;
       player.rendered = false;
       player.dirty = true;
+      player.visuals?.refreshStill();
       return true;
     }
     return false;
@@ -298,6 +395,7 @@ export function enhancePlayer(player, opts = {}) {
     }
     for (const f of [...states.keys()]) {
       if (f === keepBefore) continue;
+      if (initialState && f === initialState.frame) continue;
       if (f < start - checkpointEvery || f > end + 60) states.delete(f);
     }
   }
@@ -378,12 +476,29 @@ export function enhancePlayer(player, opts = {}) {
 
   const origDispose = player.dispose.bind(player);
   player.dispose = () => {
+    player.visuals?.dispose();
     stopPrewarm();
     rawBases.clear();
     origDispose();
   };
 
   return {
+    setInitialState(state, frame = 0) {
+      if (!state) {
+        initialState = null;
+        return;
+      }
+      const f = Math.max(0, Math.round(frame));
+      initialState = { frame: f, state };
+      // Overwrite any power-on snapshot attached at frame 0 so clicking the
+      // start of the timeline restores this savestate instead of power-on.
+      player.trail?.states?.set(f, state);
+      if (f === 0) {
+        // A savestate rooted at frame 0 does not boot from power-on, so the
+        // headless worker (which always starts at power-on) must not run.
+        player.headlessFailed = true;
+      }
+    },
     setSafeLand(frame) {
       safeLandHint = frame != null && Number.isFinite(frame) && frame >= 0 ? Math.round(frame) : null;
     },

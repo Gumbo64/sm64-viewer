@@ -1,2 +1,3 @@
 # search-tree snapshots live on https://sm64-trees.pages.dev (see .github/workflows/trees.yml); local copy for dev only
 /frontend/public/trees/
+core.*

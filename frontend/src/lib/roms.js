@@ -4,7 +4,11 @@
 // from it); the viewer keeps each version's ROM in its own IndexedDB store
 // and, before a replay starts, makes the package's current ROM the version
 // the replay plays on (activateVersion).
+import { installSubtleDigestFallback } from './sha1Fallback.js';
+installSubtleDigestFallback();
+
 import { ROM_SHA1, ROM_VERSIONS, detectRomVersion, getROM, getRomVersion, storeROM, updateWASMs } from 'sm64-binds-frontend';
+import { retryDownload } from './fetchBytes.js';
 
 export { ROM_SHA1 };
 export const VERSIONS = ROM_VERSIONS;
@@ -102,7 +106,8 @@ export async function activateVersion(version) {
   } catch {
     // The package has no ROM yet.
   }
-  const running = current === version ? await updateWASMs() : await storeROM(rom);
+  // Both binding calls fetch the hashed WASM payload and read its body.
+  const running = await retryDownload(() => current === version ? updateWASMs() : storeROM(rom));
   if (running !== version) throw new Error(`The game build is ${running}, not ${version}.`);
   setLastVersion(version);
 }

@@ -1,3 +1,6 @@
+import { installSubtleDigestFallback } from './lib/sha1Fallback.js';
+installSubtleDigestFallback();
+
 import { createRoot } from 'react-dom/client';
 import './styles.css';
 import 'sm64-binds-frontend/replay.css'; // after styles.css, as when the viewer imported it itself

@@ -526,7 +526,7 @@ export { writeDeltaState as deltaStateToQuery };
 /** `?run=<id>&start=<F>` deep link -> { runId, start }. */
 export function readRunLink(q) {
   const runId = q.get('run') || '';
-  const start = Math.max(0, Number(q.get('start')) || 0);
+  const start = Number(q.get('start')); // Validated with other replay links in loadUrl.
   return runId ? { runId, start } : null;
 }
 

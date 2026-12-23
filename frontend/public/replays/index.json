@@ -1,5 +1,33 @@
 [
  {
+  "date": "2026-12-20T12:29:07Z",
+  "title": "US 120-star Console-Safe Fixed-Cam: 128,787f / 267,187 VIs (-21f, -68 VIs vs 7310M) [2026-12-20 12:29 UTC]",
+  "description": "Published 2026-12-20 12:29 UTC by `venturi_cli.py publish`. US 120★ Console-Safe Fixed-Cam (128,787f · 267,187 VIs): Grand Star first_hit @f128,786 (-21f vs TASVideos 7310M), 120th star @f127,498, 267,187 deterministic libmupen64plus VIs (lag_vis=9,613, -68 VIs vs 7310M's 267,255). Frame-0 verified, zero RAM edits (rng=0xe553, SaveFlags=0x1f00018f). Console-Safe Fixed-Cam (matches 7310M cf&4). Plays on the US ROM.",
+  "file": "obrrt2/us-120star-console-safe-2026-12-20-128787-vi267187.m64",
+  "start": 0,
+  "important": true,
+  "links": [
+   {
+    "label": "Compare side-by-side vs 7310M (Input Frames)",
+    "url": "?compare=us_console,us_7310m&metric=frames"
+   },
+   {
+    "label": "Compare side-by-side vs 7310M (VI Estimate)",
+    "url": "?compare=us_console,us_7310m&metric=vi"
+   },
+   {
+    "label": "Download .m64 (Mupen64-rr)",
+    "url": "replays/obrrt2/us-120star-console-safe-2026-12-20-128787-vi267187.m64",
+    "download": "us-120star-console-safe-2026-12-20-128787-vi267187.m64"
+   },
+   {
+    "label": "Download .m64 (Mupen64Plus +1f)",
+    "url": "replays/obrrt2/us-120star-console-safe-2026-12-20-128787-vi267187-mupen64plus.m64",
+    "download": "us-120star-console-safe-2026-12-20-128787-vi267187-mupen64plus.m64"
+   }
+  ]
+ },
+ {
   "date": "2026-12-16T05:41:32Z",
   "title": "US 120-star VI WR: 128,715f / 267,094 VIs (-93f, -161 VIs vs 7310M) [2026-12-16 05:41 UTC]",
   "description": "Published 2026-12-16 05:41 UTC by `venturi_cli.py publish`. US 120★ VI WR (128,715f · 267,094 VIs): Grand Star first_hit @f128,714 (-93f vs TASVideos 7310M), 120th star @f127,426, 267,094 deterministic real-N64 VIs (lag_vis=9,664, -161 VIs vs 7310M's 267,255). Frame-0 verified, zero RAM edits (rng=0xe553, SaveFlags=0x1f00018f, cf&4=yes). Plays on the US ROM.",

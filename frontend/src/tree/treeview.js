@@ -1,11 +1,11 @@
 // The Objective-RRT tree view, mounted into a container by TreeView.jsx.
-// Generated from objective-rrt/viz/index.html by objective-rrt/tools/port_tree.py:
-// edit that page and rerun the script instead of editing this file.
+// Originally generated from objective-rrt/viz/index.html by objective-rrt/tools/port_tree.py.
+// Preserve the viewer's area bounds and camera handling when regenerating.
 //
 // opts: { api, staticBase, staticOnly?, geometry?(level, area), run?, zone?, node?, onPlay({ url, start, title, state }), onBack(), onState({ run, zone, node }) }
 /* eslint-disable */
 import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { areaBounds, collisionBounds, constrainToFloor, createTreeControls } from './treeviewFloor.js';
 import './tree.css';
 
 const TEMPLATE = "<header>\n    <button id=\"back\" title=\"Back to the replay list\">\u2190 Replays</button>\n    <h1>Objective-RRT tree</h1>\n    <select id=\"run\" aria-label=\"Run\"></select>\n    <span class=\"live\"><span class=\"dot\" id=\"dot\"></span><span id=\"updated\">\u2014</span></span>\n    <span class=\"stat\">states <b id=\"s-nodes\">\u2014</b></span>\n    <span class=\"stat\">frontier <b id=\"s-front\">\u2014</b></span>\n    <span class=\"stat\">search <b id=\"s-time\">\u2014</b></span>\n    <span class=\"stat\">emulated <b id=\"s-fps\">\u2014</b></span>\n    <span class=\"stat\" id=\"race-wrap\" hidden>vs reference <b id=\"s-race\">\u2014</b>\n      <button id=\"play-best\" title=\"Play the current best route in the viewer\">\u25b6 play best</button></span>\n  </header>\n\n  <aside>\n    <h2>World map</h2>\n    <svg id=\"map\" aria-label=\"Zones and the transitions between them\"></svg>\n    <h2>Levels and areas</h2>\n    <div id=\"zones\"></div>\n    <h2>Transitions from this area</h2>\n    <div id=\"trans\"></div>\n  </aside>\n\n  <main>\n    <div id=\"view\"></div>\n    <div class=\"overlay\">\n      <span class=\"title\" id=\"zone-title\">\u2014</span>\n      <span class=\"muted\">colour</span>\n      <button data-mode=\"via\" aria-pressed=\"true\">Objective</button>\n      <button data-mode=\"frame\">Game time</button>\n      <button data-mode=\"zone\" title=\"Game time since Mario entered this zone (level, area)\">Since zone entry</button>\n      <button data-mode=\"start\">Times started from</button>\n      <button data-mode=\"rate\">Success rate</button>\n      <button data-mode=\"progress\">Stars &amp; keys</button>\n      <button id=\"edges\" aria-pressed=\"true\">Edges</button>\n      <button id=\"geom\" title=\"Level collision geometry from the decomp\">Geometry: solid</button>\n      <button id=\"fit\">Fit</button>\n    </div>\n    <div id=\"tip\"></div>\n    <div class=\"scale\" id=\"scale\"></div>\n  </main>\n\n  <aside class=\"right\">\n    <h2>State</h2>\n    <div id=\"node\" class=\"empty\">Click a state.</div>\n    <h2 id=\"legend-title\">Objectives that made the states here</h2>\n    <div class=\"legend\" id=\"legend\"></div>\n    <h2>Objective types (whole run)</h2>\n    <div id=\"kinds\"></div>\n  </aside>";
@@ -202,8 +202,9 @@ async function refresh(force) {
   zones = new Map();
   for (const n of nodes) {
     const k = zk(n);
-    if (!zones.has(k)) zones.set(k, { key: k, level: n.level, area: n.area, nodes: [], first: n.frame, stars: 0, out: new Map() });
+    if (!zones.has(k)) zones.set(k, { key: k, level: n.level, area: n.area, nodes: [], bounds: new THREE.Box3(), first: n.frame, stars: 0, out: new Map() });
     const z = zones.get(k);
+    if (Number.isFinite(n.x) && Number.isFinite(n.y) && Number.isFinite(n.z)) z.bounds.expandByPoint(n);
     z.nodes.push(n); z.first = Math.min(z.first, n.frame); z.stars = Math.max(z.stars, n.stars);
     const p = byId[n.parent];
     if (p && zk(p) !== k) {
@@ -412,16 +413,14 @@ view.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#0e1015');
 const camera = new THREE.PerspectiveCamera(50, 1, 1, 1e6);
-const controls = new OrbitControls(camera, renderer.domElement);
-controls.enableDamping = true;
-// Left drag pans in the screen plane, middle drag pans across the ground
-// (the horizontal plane), right drag orbits, wheel zooms; a left click
-// without dragging selects a state.
-controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
-renderer.domElement.addEventListener('pointerdown', (e) => { controls.screenSpacePanning = e.button === 0; }, true);
+let floorY = -Infinity, navigated = false;
+const controls = createTreeControls(camera, renderer.domElement, () => floorY);
+controls.addEventListener('start', () => { navigated = true; });
 // Stop the browser's middle-click autoscroll over the view.
 renderer.domElement.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });
-let grid = null;
+const grid = new THREE.GridHelper(1, 24, 0x2b3242, 0x1b1f2a);
+grid.visible = false;
+scene.add(grid);
 let points = null, lines = null, fresh = null, selMesh = null, pathLine = null, shown = [];
 // Everything is drawn in game units inside `world`, so mirroring is one scale.
 const world = new THREE.Group();
@@ -484,17 +483,22 @@ async function loadGeometry() {
   if (key) geomMode = defaultGeomMode(key);
   if (!key) return;
   const [level, area] = key.split(':');
-  let d = geomCache.get(key);
-  if (!d) {
+  let entry = geomCache.get(key);
+  if (!entry) {
+    let d;
     try { d = await data.geometry(level, area); } catch { return; }
-    geomCache.set(key, d);
+    if (!d || disposed) return;
+    entry = { data: d, bounds: collisionBounds(d) };
+    geomCache.set(key, entry);
+    if (geomKey !== key || zoneKey !== key || geomMesh) return;
+    // Late geometry can move the grid, but mustn't undo a user's pan or zoom.
+    updateArea(!navigated);
   }
-  if (geomKey !== key) return;
-  const v = d.v, t = d.t;
+  const { v = [], t = [], s = [], types = [], water = [] } = entry.data;
   const pos = [], col = [], c = new THREE.Color();
   const a = new THREE.Vector3(), b = new THREE.Vector3(), e = new THREE.Vector3(), nrm = new THREE.Vector3();
   for (let i = 0; i < t.length / 3; i++) {
-    const type = d.types[d.s[i]] ?? '';
+    const type = types[s[i]] ?? '';
     if (/DEATH_PLANE/.test(type)) continue;
     const [i0, i1, i2] = [t[3 * i], t[3 * i + 1], t[3 * i + 2]];
     a.set(v[3 * i0], v[3 * i0 + 1], v[3 * i0 + 2]); b.set(v[3 * i1], v[3 * i1 + 1], v[3 * i1 + 2]); e.set(v[3 * i2], v[3 * i2 + 1], v[3 * i2 + 2]);
@@ -509,7 +513,7 @@ async function loadGeometry() {
   const group = new THREE.Group();
   group.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide,
     polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 })));
-  for (const [x1, z1, x2, z2, y] of d.water) {
+  for (const [x1, z1, x2, z2, y] of water) {
     const w = new THREE.Mesh(new THREE.PlaneGeometry(Math.abs(x2 - x1), Math.abs(z2 - z1)),
       new THREE.MeshBasicMaterial({ color: 0x3d8bd9, transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false }));
     w.rotation.x = -Math.PI / 2;
@@ -549,6 +553,8 @@ function buildScene(fit) {
   for (const o of [points, lines, fresh]) if (o) { world.remove(o); o.geometry.dispose(); }
   const z = zones.get(zoneKey);
   $('zone-title').textContent = z ? `${zoneName(zoneKey)} · ${z.nodes.length.toLocaleString()} states` : '—';
+  updateArea(fit || geomKey !== zoneKey);
+  loadGeometry();
   if (!z) return;
   shown = z.nodes.filter((n) => !(categorical() && hidden.has(category(n))));
   const stats = { f0: Infinity, f1: 0, s1: 1, st1: 0, z1: 0 };
@@ -590,9 +596,7 @@ function buildScene(fit) {
     lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.55 }));
     world.add(lines);
   } else lines = null;
-  if (fit) fitView();
   drawSelection();
-  loadGeometry();
   scaleRange = { frame: [clock(stats.f0), clock(stats.f1)], zone: [clock(0), clock(stats.z1)], start: ['1', String(stats.s1)], rate: ['0%', '100%'] }[mode] ?? null;
   renderLegend();
   const scale = { via: 'Colour: the objective that made each state (same colour in every run).', frame: 'Colour: game time (viridis, early to late).', zone: 'Colour: game time since Mario entered this zone (viridis, just entered to latest).',
@@ -601,23 +605,33 @@ function buildScene(fit) {
   $('scale').textContent = `${scale}  White = new since the last update.`;
 }
 
-function fitView() {
+function updateArea(fit) {
   const z = zones.get(zoneKey);
-  if (!z || !z.nodes.length) return;
-  const box = new THREE.Box3();
-  for (const n of z.nodes) box.expandByPoint(new THREE.Vector3(n.x, n.y, mirror ? -n.z : n.z));
+  const box = z && areaBounds(z.bounds, geomCache.get(zoneKey)?.bounds);
+  grid.visible = !!box && !box.isEmpty();
+  floorY = grid.visible ? box.min.y : -Infinity;
+  if (!grid.visible) return;
   const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
-  const r = Math.max(size.x, size.y, size.z, 500);
-  controls.target.copy(c);
-  camera.position.set(c.x, c.y + r * 0.8, c.z + (mirror ? -1 : 1) * r * 0.9);
-  camera.near = r / 1000; camera.far = r * 50; camera.updateProjectionMatrix();
-  if (grid) { scene.remove(grid); grid.geometry.dispose(); }
+  if (mirror) c.z = -c.z;
+  grid.scale.setScalar(Math.max(size.x, size.z) * 1.3 + 400);
+  grid.position.set(c.x, floorY, c.z);
+  if (!fit) { constrainToFloor(controls, floorY); return; }
+
+  navigated = false;
+  // Flush any remaining drag inertia before replacing the camera pose.
+  controls.enableDamping = false;
+  controls.update();
+  controls.enableDamping = true;
   // The camera starts behind and above the area's centre, looking towards
-  // -z (into the castle from the grounds).
-  grid = new THREE.GridHelper(Math.max(size.x, size.z) * 1.3 + 400, 24, 0x2b3242, 0x1b1f2a);
-  grid.position.set(c.x, box.min.y - 5, c.z);
-  scene.add(grid);
-  raycaster.params.Points.threshold = r / 150;
+  // -z (into the castle from the grounds). Fit the full vertical range.
+  const halfFov = Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * Math.min(1, camera.aspect));
+  const distance = Math.max(250, size.length() / 2) / Math.sin(halfFov);
+  controls.target.copy(c);
+  camera.position.set(0, 0.8, mirror ? -0.9 : 0.9).setLength(distance).add(c);
+  camera.far = distance * 50;
+  camera.updateProjectionMatrix();
+  controls.update();
+  raycaster.params.Points.threshold = distance / 180;
 }
 
 let bestLine = null;
@@ -661,7 +675,11 @@ function pick(ev) {
   const r = renderer.domElement.getBoundingClientRect();
   mouse.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
   raycaster.setFromCamera(mouse, camera);
-  const hit = points ? raycaster.intersectObject(points)[0] : null;
+  raycaster.near = camera.near;
+  // A fixed world-space threshold can pick a foreground state hundreds of
+  // pixels from the cursor when zoomed in. Allow about five pixels at depth.
+  const tolerance = 5 * 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / r.height;
+  const hit = points && raycaster.intersectObject(points).find((h) => h.distanceToRay <= tolerance * h.distance);
   return hit ? shown[hit.index] : null;
 }
 let downAt = null;
@@ -681,7 +699,9 @@ renderer.domElement.addEventListener('pointermove', (e) => {
 
 function resize() {
   const w = view.clientWidth, h = view.clientHeight;
-  renderer.setSize(w, h); camera.aspect = w / Math.max(1, h); camera.updateProjectionMatrix();
+  if (!w || !h) return;
+  renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
+  if (grid.visible && !navigated) updateArea(true);
 }
 const resizeObs = new ResizeObserver(resize);
 resizeObs.observe(view);
@@ -737,7 +757,7 @@ for (const b of root.querySelectorAll('[data-mode]')) b.addEventListener('click'
 $('edges').addEventListener('click', (e) => {
   showEdges = !showEdges; e.target.setAttribute('aria-pressed', showEdges); buildScene(false);
 });
-$('fit').addEventListener('click', fitView);
+$('fit').addEventListener('click', () => updateArea(true));
 $('geom').addEventListener('click', () => {
   geomMode = { solid: 'ghost', ghost: 'off', off: 'solid' }[geomMode]; applyGeomMode();
   if (geomKey) {
@@ -809,6 +829,7 @@ return () => {
   clearInterval(timer);
   resizeObs.disconnect();
   controls.dispose();
+  grid.dispose();
   renderer.dispose?.();
   root.innerHTML = '';
   root.classList.remove('tree-app');

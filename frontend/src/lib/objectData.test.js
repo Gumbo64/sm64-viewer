@@ -23,7 +23,7 @@ test('readObjectSlot reads Bully 27 3-check liveness and speed accurately (JP & 
     const engine = makeMockEngine(ver);
     const { dv, layout } = engine;
     // Pin the visual builds independently of the generated lookup table.
-    const [pool, bully] = ver === 'jp' ? [0xab38a0, 0x808a70] : [0xb20b60, 0x80b1f0];
+    const [pool, bully] = ver === 'jp' ? [0xd55cf0, 0xaaae80] : [0xdc2fb0, 0xaad600];
     // Place Mario at (-1945, -2918, -715)
     dv.setFloat32(layout.gMarioStates + 0x3c, -1945, true);
     dv.setFloat32(layout.gMarioStates + 0x40, -2918, true);

@@ -8,9 +8,56 @@
     <meta name="color-scheme" content="dark" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%E2%AD%90%3C/text%3E%3C/svg%3E" />
     <title>SM64 Replay Viewer</title>
+    <script>
+      // This must run before the hashed entry module, which can itself be stale.
+      // Keep the retry guard local to this document. Dashboard tiles share storage.
+      (() => {
+        const key = '_viewerRetry';
+        const retried = new URLSearchParams(location.search).has(key);
+        const failedImport = error =>
+          /dynamically imported module|importing a module script failed|unable to preload css/i.test(error?.message ?? error);
+        let reloading = false;
+        function reload() {
+          if (reloading) return;
+          reloading = true;
+          const url = new URL(location.href);
+          url.searchParams.set(key, Date.now());
+          location.replace(url);
+        }
+        function offerRetry() {
+          const dialog = document.getElementById('viewer-retry');
+          if (!dialog) {
+            document.addEventListener('DOMContentLoaded', offerRetry, { once: true });
+          } else if (!dialog.open) {
+            dialog.querySelector('button').onclick = reload;
+            dialog.showModal();
+          }
+        }
+        function reloadOnce(event) {
+          if (retried) return offerRetry();
+          event.preventDefault();
+          reload();
+        }
+        window.addEventListener('vite:preloadError', event => {
+          if (!event.payload || failedImport(event.payload)) reloadOnce(event);
+        });
+        window.addEventListener('error', event => {
+          if ((event.target instanceof HTMLScriptElement && event.target.type === 'module') ||
+              failedImport(event.error)) reloadOnce(event);
+        }, true);
+        window.addEventListener('unhandledrejection', event => {
+          if (failedImport(event.reason)) reloadOnce(event);
+        });
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
+    <dialog id="viewer-retry" aria-label="Viewer unavailable"
+            style="background:#151922;color:#e6e9ef;border:1px solid #304059;border-radius:8px;text-align:center;font:13px system-ui;box-shadow:0 0 0 100vmax #080e19">
+      <p style="margin:0 0 10px">Couldn’t load the viewer.</p>
+      <button type="button">Try again</button>
+    </dialog>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

@@ -1,6 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isConstrainedDevice, resolveCheckpointPolicy, enhancePlayer } from './safePlayer.js';
+import { isConstrainedDevice, resolveCheckpointPolicy, enhancePlayer, fastForwardVisual } from './safePlayer.js';
+
+test('a long dashboard scrub requests only the final landing state at its absolute frame', async t => {
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    requests.push(url);
+    return new Response(new Uint8Array([1, 2, 3]));
+  });
+  const player = {
+    pads: { length: 100_000_000 },
+    frame: 99_999_750,
+    trail: { nearest: () => null },
+    options: { headlessThreshold: 60 },
+    engine: { portable_supported: true },
+    headlessLimit: () => 100_000_000,
+    saveState() {}, loadState() {}, landHeadless() {}, rewindTo() {}, dispose() {},
+  };
+  enhancePlayer(player, { movie: '/m64/long.m64' });
+  const first = player.headless.run({ target: 51_000_000 });
+  player.headless.stop();
+  const { wt } = player.planHeadless(60_000_000);
+  assert.equal(wt, 59_999_940);
+  const last = player.headless.run({ target: wt });
+  assert.deepEqual(await first, { cancelled: true });
+  assert.deepEqual((await last).state, new Uint8Array([1, 2, 3]));
+  assert.deepEqual(requests, ['/api/st-for/long.m64?frame=59999940']);
+});
 
 test('isConstrainedDevice detects mobile UA, coarse pointer, low memory and narrow viewport', () => {
   assert.equal(isConstrainedDevice({ navigator: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0)' } }), true);
@@ -87,4 +113,126 @@ test('enhancePlayer prunes stale visit checkpoints and skips background prewarm 
   assert.equal(prewarmCalls.length, 1);
   assert.equal(prewarmCalls[0].done, true);
   ctrl.stopPrewarm();
+});
+
+test('setInitialState at frame 0 replaces power-on snapshot and blocks headless-from-boot seeks', () => {
+  const powerOn = { raw: new Uint8Array([1, 2, 3, 4]) };
+  const initialSt = { raw: new Uint8Array([9, 9, 9, 9]) };
+  const states = new Map([[0, powerOn]]);
+  const trail = {
+    states,
+    every: 120,
+    max: 24,
+    get size() {
+      return states.size;
+    },
+    has: (f) => states.has(f),
+    add: (f, s) => states.set(f, s),
+    nearest: (f) => {
+      let best = -1;
+      for (const k of states.keys()) if (k <= f && k > best) best = k;
+      return best >= 0 ? { frame: best, state: states.get(best) } : null;
+    },
+  };
+  const loaded = [];
+  const fakePlayer = {
+    trail,
+    pads: new Array(600),
+    frame: 120,
+    pristine: powerOn.raw,
+    headlessFailed: false,
+    headlessLimit: () => 599,
+    engine: { portable_supported: true, save_state: () => powerOn.raw, load_state: () => {} },
+    options: { headlessThreshold: 60 },
+    saveState: () => initialSt,
+    loadState: (s, f) => loaded.push({ s, f }),
+    landHeadless: () => {},
+    rewindTo: (target) => {
+      const c = trail.nearest(Math.max(0, target - 1));
+      if (!c) return false;
+      loaded.push({ s: c.state, f: c.frame });
+      return true;
+    },
+    dispose: () => {},
+  };
+
+  const ctrl = enhancePlayer(fakePlayer, { prewarm: false });
+  ctrl.setInitialState(initialSt, 0);
+
+  // Frame 0 in trail must now be the initial savestate, NOT power-on.
+  assert.equal(states.get(0), initialSt);
+  assert.equal(fakePlayer.headlessFailed, true);
+  assert.equal(fakePlayer.planHeadless(300), null);
+
+  // Clicking frame 0 on the timeline restores initialSt, even if trail were cleared.
+  assert.equal(fakePlayer.rewindTo(0), true);
+  assert.equal(loaded.at(-1).s, initialSt);
+  assert.equal(loaded.at(-1).f, 0);
+
+  states.clear();
+  assert.equal(fakePlayer.rewindTo(0), true);
+  assert.equal(loaded.at(-1).s, initialSt);
+  assert.equal(loaded.at(-1).f, 0);
+  assert.equal(states.get(0), initialSt);
+});
+
+test('fastForwardVisual steps muted frames cleanly and honors stale cancellation', async () => {
+  const stepped = [];
+  const gl = {
+    drawElements: () => { throw new Error('should be muted'); },
+    drawArrays: () => { throw new Error('should be muted'); },
+    clear: () => { throw new Error('should be muted'); },
+  };
+  const fakePlayer = {
+    frame: 10,
+    pads: Array.from({ length: 20 }, (_, i) => ({ button: i, stick_x: 0, stick_y: 0 })),
+    canvas: { getContext: () => gl },
+    audio: false,
+    setAudio: () => {},
+    engine: {
+      step_game: (pad) => {
+        stepped.push(pad.button);
+        gl.clear();
+      },
+      get_game_state: () => ({ levelNum: 8, areaIndex: 1 }),
+    },
+  };
+  const ok = await fastForwardVisual(fakePlayer, 15, { sliceMs: 100 });
+  assert.equal(ok, true);
+  assert.equal(fakePlayer.frame, 15);
+  assert.deepEqual(stepped, [10, 11, 12, 13, 14]);
+  assert.deepEqual(fakePlayer.state, { levelNum: 8, areaIndex: 1 });
+
+  // Stale cancels immediately before stepping.
+  const cancelled = await fastForwardVisual(fakePlayer, 18, { stale: () => true });
+  assert.equal(cancelled, false);
+  assert.equal(fakePlayer.frame, 15);
+});
+
+test('enhancePlayer guards WASM stepGame traps cleanly without throwing', () => {
+  let paused = false;
+  const errors = [];
+  const fakePlayer = {
+    pads: new Array(10),
+    frame: 42,
+    debt: 3,
+    seekTarget: 50,
+    get seeking() { return this.seekTarget !== null; },
+    options: { headlessThreshold: 60 },
+    engine: { portable_supported: true },
+    pause: () => { paused = true; },
+    stepGame: () => { throw new WebAssembly.RuntimeError('table index is out of bounds'); },
+    saveState: () => null,
+    loadState: () => {},
+    landHeadless: () => {},
+    rewindTo: () => false,
+    dispose: () => {},
+  };
+  enhancePlayer(fakePlayer, { prewarm: false, onStepError: (err, f) => errors.push([f, err.message]) });
+  fakePlayer.stepGame({ button: 0, stick_x: 0, stick_y: 0 });
+  assert.equal(paused, true);
+  assert.equal(fakePlayer.debt, 0);
+  assert.equal(fakePlayer.seeking, false);
+  assert.equal(fakePlayer.seekTarget, null);
+  assert.deepEqual(errors, [[42, 'table index is out of bounds']]);
 });

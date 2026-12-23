@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Player, parseReplay } from 'sm64-binds-frontend/replay';
 import { VERSION_LABEL, VERSION_NAME, activateVersion, storedVersions } from '../lib/roms';
 import { enhancePlayer } from '../lib/safePlayer';
+import { packedReplay, PACKED_FRAMES, parseStartFrame } from '../lib/replayFrames';
+import { m64Version } from '../lib/version';
 import './delta.css';
 
 function postParent(msg) {
@@ -32,7 +34,7 @@ export default function EmbedPlayer() {
   const slot = q.get('slot') || 'left';
   const m64Url = q.get('m64') || '';
   const wantedVersion = q.get('version') === 'jp' ? 'jp' : 'us';
-  const startFrame = Math.max(0, Number(q.get('start')) || 0);
+  const requestedStart = q.get('start');
   const startLand = q.get('land') != null ? Math.max(0, Number(q.get('land')) || 0) : null;
   const initVStart = q.get('vstart') != null ? Math.max(0, Number(q.get('vstart')) || 0) : null;
   const initVEnd = q.get('vend') != null ? Math.max(0, Number(q.get('vend')) || 0) : null;
@@ -102,12 +104,14 @@ export default function EmbedPlayer() {
       }
 
       try {
+        const startFrame = parseStartFrame(requestedStart);
         const resp = await fetch(m64Url);
         if (!resp.ok) throw new Error(`HTTP ${resp.status} loading ${m64Url}`);
         const buf = await resp.arrayBuffer();
         if (cancelled) return;
-        const { pads } = parseReplay(buf);
+        const { pads } = buf.byteLength >= PACKED_FRAMES * 4 ? packedReplay(buf) : parseReplay(buf);
         if (!pads.length) throw new Error('Replay has 0 input frames.');
+        if (startFrame > pads.length) throw new Error('Start frame is outside this replay.');
 
         await activateVersion(wantedVersion);
         if (cancelled) return;
@@ -123,6 +127,7 @@ export default function EmbedPlayer() {
 
         player = new Player(pads, onChange);
         const safeCtrl = enhancePlayer(player, {
+          movie: m64Version(buf) === wantedVersion ? m64Url : null,
           checkpointEvery: 120,
           rawMaxSpan: 3500,
           onPrewarm: (info) => {
@@ -160,7 +165,7 @@ export default function EmbedPlayer() {
         postParent({ type: 'sm64-embed-ready', slot, version: got, total: pads.length });
 
         if (startFrame > 0) {
-          player.seek(Math.min(startFrame, pads.length));
+          player.seek(startFrame);
         }
         if (initVStart != null && initVEnd != null && initVEnd > initVStart) {
           safeCtrl.setVisitWindow(initVStart, initVEnd);
@@ -182,7 +187,7 @@ export default function EmbedPlayer() {
       playerRef.current = null;
       safeCtrlRef.current = null;
     };
-  }, [m64Url, slot, startFrame, startLand, initVStart, initVEnd, wantedVersion]);
+  }, [m64Url, slot, requestedStart, startLand, initVStart, initVEnd, wantedVersion]);
 
   useEffect(() => {
     const onMessage = (e) => {

@@ -242,7 +242,12 @@ test('VI autoplay uses full visit clocks, including lag-only and frame-only chan
   assert.deepEqual([wdw.visit.visit, wdw.rowDeltaVis, wdw.rowDeltaFrames, wdw.cumVisBefore, wdw.cumVisAfter], ['V083', -7, 1, 0, -7]);
   const data = readPublished('delta/pair_us_frames_vs_us_7310m.json');
   const queue = buildAutoplayQueue(data, 'vi');
-  assert.equal(queue.length, 15);
+  // Castle control returns after the SSL recovery. V053 now includes the
+  // full second death exit, so V054 no longer contributes a separate clip.
+  assert.equal(queue.length, 14);
+  assert.deepEqual(queue.filter((q) => q.visit.course === 'SSL')
+    .map((q) => [q.visit.visit, q.rowDeltaFrames, q.rowDeltaVis]),
+    [['V049', -19, -35], ['V050', 7, 14], ['V053', -28, -54]]);
   assert.deepEqual(queue.slice(0, 2).map((q) => [q.visit.visit, q.rowDeltaVis, q.rowDeltaFrames]), [['V015', 1, 0], ['V017', -20, -10]]);
   assert.equal(queue.at(-1).cumVisAfter, -154);
   const frameOnly = { ...wdw.visit, d_vis: 0 };
@@ -252,6 +257,27 @@ test('VI autoplay uses full visit clocks, including lag-only and frame-only chan
     for (const { customRange: { startA, endA, startB, endB }, rowDeltaVis } of clips) {
       assert.equal(buildViClock(left, startA, endA - startA).at(-1) - buildViClock(right, startB, endB - startB).at(-1), rowDeltaVis);
     }
+  }
+});
+
+test('US Fixed-Cam comparison preserves alignment costs and the reference visit clocks', (t) => {
+  const published = validateManifest(readPublished('replays/runs_manifest.json'));
+  const id = published.matrix.us.console;
+  if (!id) return t.skip('No US Fixed-Cam movie in this manifest');
+  const pair = published.pairs.find((p) => p.left === id && p.right === published.reference_id);
+  const data = readPublished(pair.delta_json);
+  const [movie, ref] = [pair.left, pair.right].map((run) => published.runs.find((r) => r.id === run));
+  assert.equal(pair.frames_delta, movie.grand_star_frame - ref.grand_star_frame);
+  assert.equal(pair.vis_delta, movie.vis - ref.vis);
+  assert.equal(buildAutoplayQueue(data, 'frames').at(-1)?.cumAfter ?? 0, pair.frames_delta);
+  const vi = buildAutoplayQueue(data, 'vi');
+  assert.equal(vi.at(-1)?.cumVisAfter ?? 0, pair.vis_delta);
+  const [left, right] = [movie, ref].map((run) => readPublished(run.vi_json));
+  assert.equal(left.boundary_mode, 'castle_actionable');
+  assert.equal(right.boundary_mode, left.boundary_mode);
+  const [a, b] = [left, right].map(decodeLagMap);
+  for (const { customRange: { startA, endA, startB, endB }, rowDeltaVis } of vi) {
+    assert.equal(buildViClock(a, startA, endA - startA).at(-1) - buildViClock(b, startB, endB - startB).at(-1), rowDeltaVis);
   }
 });
 
