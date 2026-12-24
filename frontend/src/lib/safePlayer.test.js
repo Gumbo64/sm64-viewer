@@ -176,6 +176,58 @@ test('setInitialState at frame 0 replaces power-on snapshot and blocks headless-
   assert.equal(states.get(0), initialSt);
 });
 
+test('loading another .st cancels pending work and rebuilds the entire timeline from pad zero', async () => {
+  let memory = 42;
+  const states = new Map([[0, { raw: 1 }], [120, { raw: 2 }]]);
+  const seen = [];
+  const player = {
+    frame: 144, playing: true, pads: { length: 2_000_000 },
+    events: [{ frame: 0, kind: 'area' }, { frame: 130, kind: 'star' }], evThrough: 144,
+    lastStepError: new Error('old run'), headlessBusy: true, headlessProgress: 1200,
+    seekTarget: 4000, headlessToken: 7, debt: 4, trailSkipped: new Set([120]),
+    trail: { states }, engine: { portable_supported: true, save_state: () => memory },
+    pause() { this.playing = false; },
+    saveState() {}, landHeadless() {}, dispose() {},
+    loadState(s, frame) { memory = s.raw ?? s; this.frame = frame; },
+    rewindTo(target) {
+      if (!states.has(target)) return false;
+      this.loadState(states.get(target), target);
+      return true;
+    },
+    visuals: { onStateLoaded() { seen.push(['reset', player.frame]); } },
+    emit() { seen.push(['view', this.headlessProgress ?? this.frame]); },
+  };
+  const safe = enhancePlayer(player, { movie: '/m64/old.m64', prewarm: false });
+  safe.setVisitWindow(120, 500);
+  const pending = player.headless.run({ target: 4000 });
+  safe.loadInitialState(90);
+  assert.deepEqual(await pending, { cancelled: true });
+  assert.ok(player.headlessToken > 7);
+  assert.equal(player.headlessBusy, false);
+  assert.equal(player.workerTrail, false);
+  assert.equal(player.seekTarget, null);
+  assert.equal(player.lastStepError, null);
+  assert.equal(player.playing, false);
+  assert.equal(player.debt, 0);
+  assert.equal(player.evThrough, 0);
+  assert.deepEqual(player.events, []);
+  assert.deepEqual(seen, [['reset', 0], ['view', 0]]);
+  assert.equal(player.trailSkipped.size, 0);
+  assert.equal(safe.getCachedThrough(), 0);
+  assert.equal(player.planHeadless(50000), null);
+  assert.deepEqual([...states], [[0, { raw: 90, base: null }]]);
+  memory = 123;
+  player.frame = 600;
+  assert.ok(player.rewindTo(120));
+  assert.equal(memory, 90);
+  assert.equal(player.frame, 0);
+  safe.loadInitialState(91);
+  states.clear();
+  memory = 123;
+  assert.ok(player.rewindTo(0));
+  assert.equal(memory, 91);
+});
+
 test('fastForwardVisual steps muted frames cleanly and honors stale cancellation', async () => {
   const stepped = [];
   const gl = {

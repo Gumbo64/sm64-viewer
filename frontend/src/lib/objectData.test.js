@@ -68,6 +68,28 @@ test('readObjectSlot reads Bully 27 3-check liveness and speed accurately (JP & 
   }
 });
 
+test('2.5.0 visual builds resolve all three relocated behavior ranges after memory growth', () => {
+  for (const [version, codeId, mario, pool, pointers] of [
+    ['jp', '7418493357e374e8379c7d1ab06d4a5c3c847c75', 0xab2e20, 0xab38a0, [0x2c50e0, 0x808350, 0x808b30]],
+    ['us', '6dafbecabed0c428eb37276bca7c75edb2bd6599', 0xb1e0e0, 0xb20b60, [0x2c8240, 0x80aad0, 0x80b2b0]],
+  ]) {
+    const memory = new WebAssembly.Memory({ initial: 240 });
+    const engine = { memory, codeId, get_version: () => version };
+    assert.deepEqual(readActiveObjects(engine).objects, []);
+    memory.grow(1);
+    const view = new DataView(memory.buffer);
+    view.setFloat32(mario + 0x3c, 5632, true);
+    pointers.forEach((pointer, i) => {
+      view.setUint16(pool + i * 608 + 0x74, 1, true);
+      view.setUint32(pool + i * 608 + 0x20c, pointer, true);
+    });
+    const result = readActiveObjects(engine);
+    assert.equal(result.mario.x, 5632);
+    assert.deepEqual(result.objects.map(o => o.behaviorName), ['bhvSmallWaterWave398', 'bhvMario', 'bhvBigChillBully']);
+    assert.equal(readObjectSlot(engine, 2).bullyAlive, true);
+  }
+});
+
 test('resolveObjQuery accepts slot numbers, exact behavior names, and substrings', () => {
   const objs = [
     { slot: 27, behaviorName: 'bhvSmallBully' },

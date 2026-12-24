@@ -28,6 +28,9 @@ function VisualSlider({ label, name, min, max, step, value, text, onValue }) {
 export default memo(function VisualControls({ controls }) {
   const { collision, flags, opacity, hitboxes, infiniteDraw, trail, freecam, scheme, speed, sensitivity } =
     useSyncExternalStore(controls.subscribe, controls.getSettings);
+  if (controls.available === false) {
+    return <span className="small">Freecam and overlays unavailable in this engine build</span>;
+  }
   const percent = Math.round(opacity * 100);
   return (
     <div className="visual-controls" role="group" aria-label="Scene view">

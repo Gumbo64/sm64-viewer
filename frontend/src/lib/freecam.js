@@ -173,10 +173,28 @@ export function createVisualControls(player, saved) {
     return engine.get_game_state?.();
   }
   const minY = () => engine.vis_get_min_y?.() ?? -11000;
-  const lakituPose = () => Array.from(engine.vis_get_lakitu_camera());
+  function marioPose(yaw) {
+    const pos = readState()?.pos;
+    const mario = pos ? { x: pos[0] ?? pos.x, y: pos[1] ?? pos.y, z: pos[2] ?? pos.z }
+      : readMarioPos(engine);
+    if (!mario) return null;
+    const { x, y, z } = mario;
+    if (![x, y, z, yaw].every(Number.isFinite)) return null;
+    return [x - 560 * Math.sin(yaw), y + 260, z + 560 * Math.cos(yaw), x, y + 76, z, 0];
+  }
+
+  function lakituPose() {
+    const camera = Array.from(engine.vis_get_lakitu_camera());
+    const [x, y, z, fx, fy, fz] = camera;
+    // A paused load can precede the first camera update.
+    if (!camera.every(Number.isFinite) || !Math.hypot(x - fx, y - fy, z - fz)) {
+      return marioPose(0) ?? camera;
+    }
+    return camera;
+  }
   const locked = () => document.pointerLockElement === canvas;
   const zonePoses = { ...saved?.zonePoses };
-  const trails = createTrails(saved?.zoneTrails);
+  let trails = createTrails(saved?.zoneTrails);
   let trailDirty = false;
   let trailFrame = null;
   const initialState = readState();
@@ -204,7 +222,7 @@ export function createVisualControls(player, saved) {
   }
 
   function redraw(capture = true) {
-    if (player.dead || player.quiet || player.exporting || player.seeking) return;
+    if (!engine.vis_rerender || player.dead || player.quiet || player.exporting || player.seeking) return;
     engine.vis_rerender();
     if (player.frozen) player.frozen.hidden = true;
     // The player's resize fallback needs only the last still frame. Avoid
@@ -219,7 +237,7 @@ export function createVisualControls(player, saved) {
   }
 
   function applyCamera() {
-    engine.vis_set_freecam(!!pose, ...(pose || [0, 0, 0, 0, 0, 0, 0]));
+    engine.vis_set_freecam?.(!!pose, ...(pose || [0, 0, 0, 0, 0, 0, 0]));
   }
 
   function renderCamera() {
@@ -493,9 +511,27 @@ export function createVisualControls(player, saved) {
     // A seek may step away from a loaded checkpoint before the next paint.
     sampleTrail(player.state, true);
     trailDirty = true;
+    // A raw checkpoint or the portable loader's boot reset can overwrite
+    // native options without a zone change or a React settings update.
+    engine.vis_set_options?.(Number(settings.collision), settings.flags, settings.hitboxes);
+    applyCamera();
     engine.vis_set_opacity?.(settings.opacity);
     engine.vis_set_infinite_draw?.(settings.infiniteDraw);
     queueRefresh();
+  }
+
+  // Unlike a seek, a replacement replay origin invalidates the old samples
+  // and camera anchor even if the level, area and frame all stayed the same.
+  function onStateLoaded() {
+    zone = zoneKey(readState());
+    for (const key of Object.keys(zonePoses)) delete zonePoses[key];
+    trails = createTrails();
+    if (pose) {
+      stop();
+      pose = marioPose(heading(pose)) ?? lakituPose();
+      rememberZone();
+    }
+    refreshStill();
   }
 
   window.addEventListener('resize', queueRefresh);
@@ -505,7 +541,7 @@ export function createVisualControls(player, saved) {
   // viewer default even on a fresh attach, before the first replay step.
   engine.vis_set_infinite_draw?.(settings.infiniteDraw);
   if (saved) {
-    engine.vis_set_options(Number(settings.collision), settings.flags, settings.hitboxes);
+    engine.vis_set_options?.(Number(settings.collision), settings.flags, settings.hitboxes);
     engine.vis_set_opacity?.(settings.opacity);
     if (settings.trail) applyTrail();
     if (pose) bindInput();
@@ -514,6 +550,7 @@ export function createVisualControls(player, saved) {
   }
 
   return {
+    available: !!(engine.vis_rerender && engine.vis_set_options && engine.vis_set_freecam && engine.vis_get_lakitu_camera),
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -526,6 +563,7 @@ export function createVisualControls(player, saved) {
     sampleTrail,
     syncZone,
     refreshStill,
+    onStateLoaded,
     toggleInfiniteDraw() {
       const next = !settings.infiniteDraw;
       update({ infiniteDraw: next });
@@ -576,11 +614,7 @@ export function createVisualControls(player, saved) {
     },
     snapLakitu: () => setCamera(lakituPose()),
     snapMario() {
-      const mario = readMarioPos(engine, engine.get_version());
-      if (!mario || !pose) return;
-      const yaw = heading(pose);
-      const { x, y, z } = mario;
-      setCamera([x - 560 * Math.sin(yaw), y + 260, z + 560 * Math.cos(yaw), x, y + 76, z, 0]);
+      if (pose) setCamera(marioPose(heading(pose)) ?? pose);
     },
     dispose() {
       input?.abort();

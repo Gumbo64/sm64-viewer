@@ -7,6 +7,10 @@ import ObjectViewer from './components/ObjectViewer';
 import VisualControls from './components/VisualControls';
 import { createVisualControls } from './lib/freecam';
 import { Player, Viewer, parseReplay, regionAt } from 'sm64-binds-frontend/replay';
+import * as bindings from 'sm64-binds-frontend';
+import { loadStateFile, playerState, resolveSnapshot, stateForMovie, stateFormat } from './lib/stateFile';
+import { buildMupenM64 } from './lib/m64Export';
+import { isLocalHost } from './oss2/staticApi';
 import TreeView from './components/TreeView';
 import OssView from './oss/OssView';
 import Oss2View from './oss2/Oss2View';
@@ -35,39 +39,40 @@ async function makeReplay(name, buffer, source) {
   return { name, buffer, source, pads, header, regions: source?.startsWith('/m64/') ? [] : await regionsFor(source, pads.length) };
 }
 
-function isPortableStateBytes(buf) {
-  const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
-  if (u8.length < 8) return false;
-  const tag = String.fromCharCode(...u8.subarray(0, 8));
-  return tag === 'SM64PORT' || tag === 'SM64VISU';
-}
-
-// Visual build snapshots use Player's raw-state path. Portable snapshots
-// are translated by the engine and restore boot memory automatically.
-function playerState(bytes) {
-  return String.fromCharCode(...bytes.subarray(0, 8)) === 'SM64VISU' ? { raw: bytes, base: null } : bytes;
-}
-
-function isGzipBytes(buf) {
-  const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
-  return u8.length >= 2 && u8[0] === 0x1f && u8[1] === 0x8b;
-}
-
 function makeNeutralReplayBuffer(frames = 3600, rom = 'jp') {
-  const buf = new ArrayBuffer(1024 + frames * 4);
-  const u8 = new Uint8Array(buf);
-  const dv = new DataView(buf);
-  u8.set([0x4d, 0x36, 0x34, 0x1a], 0);
-  dv.setUint32(4, 3, true);
-  dv.setUint32(0x0c, frames * 2, true);
-  u8[0x15] = 1;
-  dv.setUint32(0x18, frames, true);
-  u8[0x1c] = 2;
-  dv.setUint32(0x20, 1, true);
-  const isUs = rom === 'us';
-  dv.setUint32(0xe4, isUs ? 0x635a2bff : 0x4eaa3d0e, true);
-  dv.setUint16(0xe8, isUs ? 0x0045 : 0x004a, true);
-  return buf;
+  return buildMupenM64(new Uint8Array(frames * 4), { rom }).buffer;
+}
+
+let exportProbe;
+function canExportMupen() {
+  if (!location.hostname || !isLocalHost(location.hostname)) return Promise.resolve(false);
+  return exportProbe ??= fetch('/api/mupen-export')
+    .then(async response => response.ok && (await response.json()).available === true)
+    .catch(() => false);
+}
+
+function downloadBytes(name, bytes) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+}
+
+async function downloadMupenPair(buffer, rom, frame) {
+  const response = await fetch(`/api/mupen-export?frame=${frame}&rom=${rom}&format=json`, {
+    method: 'POST', body: buildMupenM64(buffer, { rom }).buffer,
+  });
+  if (!response.ok) throw new Error(`Mupen export failed (HTTP ${response.status})`);
+  const pair = await response.json();
+  if (pair.format !== 'mupen64-rr' || pair.frame !== frame || pair.rom !== rom || !pair.st_b64 || !pair.m64_b64) {
+    throw new Error('Unexpected Mupen export response');
+  }
+  const decode = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+  const state = decode(pair.st_b64);
+  const movie = decode(pair.m64_b64);
+  downloadBytes(pair.st_name, state);
+  downloadBytes(pair.m64_name, movie);
 }
 
 function setQuery(params, { push = false } = {}) {
@@ -110,6 +115,8 @@ class SoloPlayer extends Player {
 
 function Main() {
   const [replay, setReplay] = useState(null);
+  const [playerKey, setPlayerKey] = useState(0);
+  const [stateRom, setStateRom] = useState(null);
   const [initial, setInitial] = useState(null);
   const [error, setError] = useState(null);
   const [booting, setBooting] = useState(true);
@@ -163,18 +170,11 @@ function Main() {
   // is switched to it before the viewer mounts (see lib/roms.js).
   const { stored } = useRoms();
   const [version, setVersion] = useState(null);
-  // Create a clean download URL for the active replay's .m64 (works for both URL replays & dropped files)
-  const [blobM64Url, setBlobM64Url] = useState(null);
+  const [mupenAvailable, setMupenAvailable] = useState(false);
+  const [exporting, setExporting] = useState(false);
   useEffect(() => {
-    if (!replay?.buffer || replay.source) {
-      setBlobM64Url(null);
-      return;
-    }
-    const u = URL.createObjectURL(new Blob([replay.buffer], { type: 'application/octet-stream' }));
-    setBlobM64Url(u);
-    return () => URL.revokeObjectURL(u);
+    if (replay) canExportMupen().then(setMupenAvailable);
   }, [replay]);
-  const m64DownloadHref = replay?.source || blobM64Url || null;
   // Published runs (runs_manifest.json): +1f Mupen64Plus twin downloads and "Compare vs …" links.
   const [manifest, setManifest] = useState(null);
   useEffect(() => {
@@ -201,45 +201,57 @@ function Main() {
   }, [replay?.source, currentRun]);
   const m64DownloadName = (() => {
     const raw = (replay?.source ? decodeURIComponent(replay.source.split('/').pop() || '') : replay?.name || 'replay.m64').trim();
-    return /\.m64$/i.test(raw) ? raw : `${raw.replace(/[^a-zA-Z0-9._-]+/g, '_') || 'replay'}.m64`;
+    return /\.m64$/i.test(raw) ? raw : `${raw.replace(/\.st$/i, '').replace(/[^a-zA-Z0-9._-]+/g, '_') || 'replay'}.m64`;
   })();
-  const mupenPlusHref = currentRun?.file_mupen64plus ? `${BASE_URL}replays/${currentRun.file_mupen64plus}` : siblingTwin;
-  const mupenPlusName = mupenPlusHref ? decodeURIComponent(mupenPlusHref.split('/').pop() || 'replay-mupen64plus.m64') : null;
+  const base = m64DownloadName.replace(/\.m64$/i, '');
+  const twin = currentRun?.file_mupen64plus ? `${BASE_URL}replays/${currentRun.file_mupen64plus}` : siblingTwin;
+  const mupenPlusHref = twin && replay && m64Version(replay.buffer) === version ? twin : null;
   // The version the link or the file names (null: none), when it may differ
   // from `version` because its ROM isn't stored: the player says so.
   const [wanted, setWanted] = useState(null);
   const [preparing, setPreparing] = useState(null); // the version being switched to
+  const initialStateRef = useRef(null);
   const start = useCallback(
-    async (rep, init, asked, wantedBefore) => {
-      const choice = chooseVersion({ asked, buffer: rep.buffer, source: rep.source, here: window.location.href, stored, last: lastVersion() });
+    async (rep, init, asked, wantedBefore, available = stored) => {
+      const required = init.snapshot?.gameVersion;
+      if (required && !available.includes(required)) {
+        setStateRom({ rep, init, version: required });
+        return;
+      }
+      const choice = chooseVersion({ asked: required ?? asked, buffer: rep.buffer, source: rep.source, here: window.location.href, stored: available, last: lastVersion() });
       const v = choice.version;
       const want = choice.wanted && choice.wanted !== v ? choice.wanted : (wantedBefore ?? choice.wanted);
       setWanted(want);
       setPreparing(v);
       try {
         await activateVersion(v);
+        initialStateRef.current = await resolveSnapshot(init.snapshot, bindings) ?? null;
       } finally {
         setPreparing(null);
       }
       setVersion(v);
-      setInitial(init);
+      setInitial({ ...init, snapshot: undefined });
       setReplay(rep);
+      // Viewer constructs its Player (and binds its pads) only on mount.
+      setPlayerKey(key => key + 1);
       return { version: v, wanted: want };
     },
     [stored],
   );
 
-  const initialStateRef = useRef(null);
   const stateInputRef = useRef(null);
 
   const loadUrl = useCallback(async (url, requestedStart = 0, title, from, asked, land0, runId, stateUrl) => {
     setError(null);
     try {
-      const start0 = parseStartFrame(requestedStart);
+      let start0 = parseStartFrame(requestedStart);
       stateUrl = dashboardClip(url, start0, stateUrl).state;
       let stateSnap = null;
       if (stateUrl) {
-        stateSnap = await fetchSnapshot(stateUrl);
+        stateSnap = await fetchSnapshot(stateUrl, true);
+        // Dashboard checkpoints belong to an absolute movie frame. A user
+        // supplied .st is instead the origin of the input stream.
+        if (stateSnap.frame == null && !stateUrl.startsWith('/api/st-for/')) start0 = 0;
       }
       let rep;
       if (url) {
@@ -254,8 +266,9 @@ function Main() {
       }
       const back = from ?? backTo;
       if (from) setBackTo(from);
-      initialStateRef.current = stateSnap ? { bytes: stateSnap.bytes, frame: start0, snapFrame: stateSnap.frame } : null;
-      const got = await start(rep, { frame: start0, speed: 1, playing: true }, asked);
+      const snapshot = stateSnap ? { ...stateSnap, frame: start0, snapFrame: stateSnap.frame } : null;
+      const got = await start(rep, { frame: start0, speed: 1, playing: !snapshot || start0 > 0, snapshot }, asked);
+      if (!got) return;
       // The link keeps the version it asked for (or the file names), not a fallback.
       setQuery({
         // A published run keeps its clean `?run=<id>` deep link.
@@ -285,7 +298,7 @@ function Main() {
         try {
           const rep = await makeReplay(pending.name, pending.buffer, pending.source);
           if (pending.backTo) setBackTo(pending.backTo);
-          await start(rep, { frame: pending.frame, speed: pending.speed, playing: pending.playing, exportJob: pending.exportJob, visuals: pending.visuals }, pending.version, pending.wanted);
+          await start(rep, { frame: pending.frame, speed: pending.speed, playing: pending.playing, exportJob: pending.exportJob, visuals: pending.visuals, snapshot: pending.snapshot }, pending.version, pending.wanted);
         } catch (e) {
           setError(String(e.message ?? e));
         }
@@ -319,34 +332,39 @@ function Main() {
     })();
   }, [loadUrl, start]);
 
+  const fileLoad = useRef(0);
   const loadFile = async (file) => {
+    const id = ++fileLoad.current;
     setError(null);
     try {
       const buf = await file.arrayBuffer();
-      if (isPortableStateBytes(buf)) {
-        const bytes = new Uint8Array(buf);
-        const p = player.current;
-        if (p && p.engine) {
-          if (p.pristine) p.engine.load_state(p.pristine);
-          p.loadState(playerState(bytes), p.frame || 0);
-          p.emit();
+      if (id !== fileLoad.current) return;
+      const p = player.current;
+      if (/\.(st|sm64state|state)$/i.test(file.name) || (!/\.m64$/i.test(file.name) && stateFormat(buf))) {
+        p?.safe.cancelSeek();
+        const snapshot = { ...await loadStateFile(buf, bindings, { deferNative: true }), frame: 0 };
+        if (id !== fileLoad.current) return;
+        const rom = snapshot.gameVersion ?? version ?? lastVersion() ?? stored[0];
+        if (p?.readyForFiles && !p.dead && p.get_version() === rom) {
+          const root = await resolveSnapshot(snapshot, bindings);
+          if (id !== fileLoad.current || p.dead) return;
+          p.safe.loadInitialState(playerState(root.bytes));
+          initialStateRef.current = root;
           return;
         }
-        initialStateRef.current = { bytes, frame: 0 };
-        const rep = await makeReplay(file.name, makeNeutralReplayBuffer(3600, version || lastVersion() || 'jp'), null);
+        const rep = replay ?? await makeReplay(file.name, makeNeutralReplayBuffer(3600, rom), null);
         setQuery({});
-        await start(rep, { frame: 0, speed: 1, playing: true }, version || lastVersion() || 'jp');
+        await start(rep, { frame: 0, speed: 1, playing: false, snapshot }, rom);
         return;
       }
-      if (file.name.toLowerCase().endsWith('.st') && isGzipBytes(buf)) {
-        throw new Error(`${file.name} is a Mupen64Plus N64 emulator .st snapshot (gzipped RDRAM), not a portable SM64 WASM savestate (SM64PORT). Use the dashboard's Instant Watch (auto-generated SM64PORT .st) or Save ⬇ .st from the viewer.`);
-      }
-      initialStateRef.current = null;
       const rep = await makeReplay(file.name, buf, null);
+      if (id !== fileLoad.current) return;
+      const snapshot = stateForMovie(buf, initialStateRef.current);
+      p?.safe.cancelSeek();
       setQuery({});
-      await start(rep, { frame: 0, speed: 1, playing: true });
+      await start(rep, { frame: 0, speed: 1, playing: !snapshot, snapshot }, snapshot ? version : undefined);
     } catch (e) {
-      setError(String(e.message ?? e));
+      if (id === fileLoad.current) setError(String(e.message ?? e));
     }
   };
 
@@ -360,6 +378,7 @@ function Main() {
       await savePending({
         name: replay.name, buffer: replay.buffer, source: replay.source, frame, speed, playing, exportJob, backTo,
         version: toVersion, wanted: want,
+        snapshot: toVersion === version ? initialStateRef.current : null,
         visuals: toVersion === version ? player.current?.visuals?.snapshot() : undefined,
       });
       window.location.reload();
@@ -370,6 +389,48 @@ function Main() {
   // Switching version reloads too (a fresh emulator on the other game build),
   // seeking back to the same frame. A version without a ROM asks for it first.
   const player = useRef(null);
+  // Dashboard seek checkpoints accelerate a power-on movie; only a frame-zero
+  // snapshot replaces its starting state.
+  const movieRoot = () => initialStateRef.current?.frame === 0 ? initialStateRef.current : null;
+  const downloadMovie = (mupen64Plus = false) => {
+    const bytes = buildMupenM64(replay.buffer, { rom: version, startType: movieRoot() ? 1 : 2, mupen64Plus });
+    downloadBytes(mupen64Plus ? `${base}-mupen64plus.m64` : m64DownloadName, bytes);
+  };
+  const downloadState = async () => {
+    const p = player.current;
+    if (!p?.engine || exporting) return;
+    const frame = p.frame;
+    const root = movieRoot();
+    try {
+      if (frame === 0 && root?.originalMupenBytes) {
+        downloadBytes(`${base}.st`, root.originalMupenBytes);
+        return;
+      }
+      const downloadPortable = () => {
+        const state = p.engine.export_portable_state();
+        const movie = buildMupenM64(replay.buffer, { rom: version, startType: 1, fromFrame: frame });
+        downloadBytes(`${base}_f${frame}.portable.st`, state);
+        downloadBytes(`${base}_f${frame}.m64`, movie);
+      };
+      if (!root && mupenAvailable) {
+        setExporting(true);
+        try {
+          await downloadMupenPair(replay.buffer, version, frame);
+        } catch (e) {
+          // Never pair a later playback state with the originally requested inputs.
+          if (p !== player.current || p.dead || p.frame !== frame || movieRoot()) throw e;
+          downloadPortable();
+          setError(`${e.message ?? e}. Downloaded a viewer-only SM64PORT state and matching movie instead.`);
+        }
+        return;
+      }
+      downloadPortable();
+    } catch (e) {
+      setError(`Could not export savestate here: ${e.message ?? e}`);
+    } finally {
+      setExporting(false);
+    }
+  };
   const [askRom, setAskRom] = useState(null);
   const swap = useCallback(
     (v) => {
@@ -429,7 +490,7 @@ function Main() {
       p = new SoloPlayer(rep.pads, onView, backTo?.back === 'evo' ? { headless: false } : undefined);
       // Server checkpoints always use the movie's recorded ROM.
       const movie = m64Version(rep.buffer) === version ? rep.source : null;
-      const safe = enhancePlayer(p, {
+      const safe = p.safe = enhancePlayer(p, {
         checkpointEvery: 120,
         rawMaxSpan: 3500,
         movie,
@@ -444,12 +505,17 @@ function Main() {
         p.visuals = createVisualControls(p, initial?.visuals);
         const got = p.get_version();
         if (got) await checkVersion.current(got);
+        if (p.dead || (got && got !== version)) return;
         const stInit = initialStateRef.current;
         if (stInit?.bytes && p.engine) {
           try {
-            if (p.pristine) p.engine.load_state(p.pristine);
             const snapshot = playerState(stInit.bytes);
             const initFrame = stInit.frame || 0;
+            if (!initFrame) {
+              safe.loadInitialState(snapshot);
+              p.readyForFiles = true;
+              return;
+            }
             const snapFrame =
               Number.isInteger(stInit.snapFrame) && stInit.snapFrame >= 0 && stInit.snapFrame <= initFrame
                 ? stInit.snapFrame
@@ -466,10 +532,11 @@ function Main() {
             const rawInit = p.saveState();
             safe.setInitialState(rawInit || snapshot, initFrame);
           } catch (e) {
+            initialStateRef.current = null;
             setError(`Instant savestate load failed (falling back to replay seek): ${e.message ?? e}`);
           }
-          initialStateRef.current = null;
         }
+        p.readyForFiles = true;
         p.emit();
       };
       return (player.current = p);
@@ -550,6 +617,19 @@ function Main() {
       </div>
     );
   if (booting) return null;
+  const statePrompt = stateRom && (
+    <RomDialog
+      version={stateRom.version}
+      onCancel={() => setStateRom(null)}
+      onDone={v => {
+        setStateRom(null);
+        // RomGate's updated list arrives on the next render.
+        start(stateRom.rep, stateRom.init, v, null, [...stored, v])
+          .catch(e => setError(String(e.message ?? e)));
+      }}
+    />
+  );
+  if (statePrompt && !replay) return statePrompt;
   if (evo && !replay)
     return (
       <EvoView
@@ -647,6 +727,7 @@ function Main() {
   return (
     <>
       <Viewer
+        key={playerKey}
         replay={replay}
         initial={initial}
         onRewind={rewind}
@@ -687,38 +768,28 @@ function Main() {
             <button
               className="download-m64-btn secondary"
               type="button"
-              title="Export portable WASM savestate (.st) at current frame for instant zero-wait loading"
-              onClick={() => {
-                const p = player.current;
-                if (!p?.engine?.export_portable_state) return;
-                try {
-                  const bytes = p.engine.export_portable_state();
-                  const blob = new Blob([bytes], { type: 'application/octet-stream' });
-                  const a = document.createElement('a');
-                  a.href = URL.createObjectURL(blob);
-                  const base = (replay?.name || 'sm64').replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/\.m64$/i, '');
-                  a.download = `${base}_f${p.frame || 0}.st`;
-                  a.click();
-                  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-                } catch (e) {
-                  setError(`Could not export savestate here: ${e.message ?? e}`);
-                }
-              }}
+              disabled={exporting}
+              title={movieRoot()?.originalMupenBytes && view?.frame === 0
+                ? 'Download original Mupen .st. Use ⬇ .m64 for its matching savestate movie.'
+                : !movieRoot() && mupenAvailable
+                  ? 'Download Mupen64-rr .st and matching .m64 from this frame'
+                  : 'Download portable SM64PORT .st (viewer only) and matching .m64 from this frame'}
+              onClick={downloadState}
             >
-              ⬇ .st
+              {exporting ? 'Exporting Mupen .st...' : '⬇ .st'}
             </button>
             <button
               className="download-m64-btn secondary"
               type="button"
-              title="Load a portable WASM savestate (.st) instantly without waiting"
+              title="Load a savestate at frame 0 or open an .m64 movie"
               onClick={() => stateInputRef.current?.click()}
             >
-              ⬆ .st
+              ⬆ .st / .m64
             </button>
             <input
               ref={stateInputRef}
               type="file"
-              accept=".st,.sm64state,.state,.bin"
+              accept=".st,.sm64state,.state,.bin,.m64"
               style={{ display: 'none' }}
               onChange={(e) => {
                 const f = e.target.files?.[0];
@@ -726,28 +797,36 @@ function Main() {
                 if (f) loadFile(f);
               }}
             />
-            {m64DownloadHref && (
-              <a
-                className="download-m64-btn"
-                href={m64DownloadHref}
-                download={m64DownloadName}
-                data-testid="download-m64-btn"
-                title={`Download ${m64DownloadName}`}
-              >
-                ⬇ .m64
-              </a>
-            )}
-            {mupenPlusHref && (
+            <button
+              type="button"
+              className="download-m64-btn"
+              onClick={() => downloadMovie()}
+              data-testid="download-m64-btn"
+              title={`Download Mupen64-rr v3 ${movieRoot() ? 'savestate' : 'power-on'} movie: ${m64DownloadName}`}
+            >
+              ⬇ .m64
+            </button>
+            {!movieRoot() && (mupenPlusHref ? (
               <a
                 className="download-m64-btn secondary"
                 href={mupenPlusHref}
-                download={mupenPlusName}
+                download
                 data-testid="download-m64-mupen-btn"
                 title="Download Mupen64Plus (+1f boot-poll) .m64"
               >
                 ⬇ Mupen64Plus
               </a>
-            )}
+            ) : (
+              <button
+                type="button"
+                className="download-m64-btn secondary"
+                onClick={() => downloadMovie(true)}
+                data-testid="download-m64-mupen-btn"
+                title="Download Mupen64Plus (+1f boot-poll) .m64"
+              >
+                ⬇ Mupen64Plus
+              </button>
+            ))}
             {compareLink && (
               <a className="download-m64-btn secondary" href={compareLink.href} data-testid="compare-vs-btn" title="Open the universal side-by-side viewer">
                 ◫ {compareLink.label}
@@ -765,6 +844,7 @@ function Main() {
           </>
         )}
       />
+      {statePrompt}
       {askRom && (
         <RomDialog
           version={askRom}
@@ -819,14 +899,13 @@ class TilePlayer extends Player {
   capture() {}
 }
 
-async function fetchSnapshot(url) {
+async function fetchSnapshot(url, deferNative = false) {
   const { buffer, headers } = await fetchBytesWithHeaders(url);
-  const bytes = new Uint8Array(buffer);
-  if (!isPortableStateBytes(bytes)) throw new Error('Expected a portable savestate.');
+  const snapshot = await loadStateFile(buffer, bindings, { deferNative });
   const hdrFrame = headers?.get('X-SM64-Frame');
   const parsedFrame = hdrFrame != null && hdrFrame !== '' ? Number(hdrFrame) : NaN;
   const frame = Number.isInteger(parsedFrame) && parsedFrame >= 0 ? parsedFrame : null;
-  return { bytes, frame };
+  return { ...snapshot, frame };
 }
 
 function GameTile({ query }) {

@@ -261,7 +261,7 @@ export function enhancePlayer(player, opts = {}) {
       player.engine.load_state(player.pristine);
     }
     origLoad(state, frame);
-    if (!player.quiet) player.visuals?.refreshStill();
+    if (!player.quiet) player.visuals?.refreshStill?.();
   };
 
   // Guard WASM traps during stepGame so an unexpected runtime error stops cleanly
@@ -482,7 +482,36 @@ export function enhancePlayer(player, opts = {}) {
     origDispose();
   };
 
-  return {
+  function cancelSeek() {
+    player.pause?.();
+    player.seekTarget = null; // runSeek will unmute and exit on its next slice
+    player.headlessToken = (player.headlessToken ?? 0) + 1;
+    player.headless?.stop?.();
+    player.headlessBusy = false;
+    player.headlessProgress = null;
+    player.lastTime = null;
+    player.debt = 0;
+    stopPrewarm();
+  }
+
+  const safe = {
+    cancelSeek,
+    loadInitialState(snapshot) {
+      cancelSeek();
+      const previous = player.saveState();
+      try {
+        player.loadState(snapshot, 0);
+      } catch (err) {
+        // A portable load first restores pristine memory, even if translation fails.
+        if (previous) player.loadState(previous, player.frame);
+        throw err;
+      }
+      rawBases.clear();
+      player.rawBase = null;
+      safe.setInitialState(player.saveState() || snapshot, 0);
+      player.visuals?.onStateLoaded?.();
+      player.emit();
+    },
     setInitialState(state, frame = 0) {
       if (!state) {
         initialState = null;
@@ -490,14 +519,25 @@ export function enhancePlayer(player, opts = {}) {
       }
       const f = Math.max(0, Math.round(frame));
       initialState = { frame: f, state };
-      // Overwrite any power-on snapshot attached at frame 0 so clicking the
-      // start of the timeline restores this savestate instead of power-on.
-      player.trail?.states?.set(f, state);
       if (f === 0) {
-        // A savestate rooted at frame 0 does not boot from power-on, so the
-        // headless worker (which always starts at power-on) must not run.
+        cancelSeek();
+        visitWindow = safeLandHint = null;
+        prewarmCursor = 0;
+        player.trail?.states?.clear();
+        player.trailSkipped?.clear();
+        player.events = [];
+        player.evThrough = 0;
+        player.lastStepError = null;
+        player.lastHeadless = null;
+        player.workerTrail = false;
+        player.fillDone = true;
+        // Neither the worker nor dashboard checkpoints share this origin.
         player.headlessFailed = true;
+        player.headlessReady = false;
+        player.headless?.terminate?.();
+        player.headless = null;
       }
+      player.trail?.states?.set(f, state);
     },
     setSafeLand(frame) {
       safeLandHint = frame != null && Number.isFinite(frame) && frame >= 0 ? Math.round(frame) : null;
@@ -522,4 +562,5 @@ export function enhancePlayer(player, opts = {}) {
       return prewarmCursor;
     },
   };
+  return safe;
 }

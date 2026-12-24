@@ -48,15 +48,17 @@ function ObjectList({ player, view, query, pickSlot, shareable }) {
 
   // During worker seeks the displayed progress can be ahead of visual memory.
   const frame = view?.seeking ? -1 : (view?.frame ?? -1);
+  const stateKey = view?.state ?? null;
   const engine = player?.engine;
   const version = player?.get_version();
   const snapshot = useMemo(() => {
     if (!engine || !version || frame < 0) return { objects: [] };
+    void stateKey;
     const { mario, objects } = readActiveObjects(engine, version);
     const slot = resolveObjQuery(query, objects);
     const selected = slot == null ? null : objects.find((o) => o.slot === slot) ?? readObjectSlot(engine, slot, version, mario);
     return { objects, selected };
-  }, [engine, frame, version, query]);
+  }, [engine, frame, stateKey, version, query]);
 
   // Once a behavior appears, follow its slot even if it becomes inactive.
   const selectedSlot = snapshot.selected?.slot;

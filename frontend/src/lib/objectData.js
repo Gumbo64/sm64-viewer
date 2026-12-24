@@ -19,6 +19,24 @@ export const VISUAL_LAYOUT = {
   },
 };
 
+// The 2.5.0 builds moved the globals and three behavior ranges. Select by
+// visual WASM code ID, not the source build recorded in a portable state.
+const relocated = {
+  jp: {
+    codeId: '7418493357e374e8379c7d1ab06d4a5c3c847c75',
+    gMarioStates: 0xab2e20, gObjectPool: 0xab38a0, bhvNames: {},
+  },
+  us: {
+    codeId: '6dafbecabed0c428eb37276bca7c75edb2bd6599',
+    gMarioStates: 0xb1e0e0, gObjectPool: 0xb20b60, bhvNames: {},
+  },
+};
+
+function visualLayout(engine, version) {
+  const next = relocated[version];
+  return next && next.codeId === engine?.codeId ? next : VISUAL_LAYOUT[version];
+}
+
 // Visual addresses only. Translate each BHV_SLOTS address through its
 // containing RUNS interval, then join the two builds by behavior name.
 // Each row is [JP pointer, US pointer, name]. One behavior is US-only.
@@ -535,9 +553,17 @@ for (const [jp, us, name] of [
   VISUAL_LAYOUT.us.bhvNames[us] = name;
 }
 
-export function readMarioPos(engine, version = "jp") {
+for (const version of ['jp', 'us']) {
+  const bigChill = version === 'jp' ? 0xaaaf80 : 0xaad700;
+  for (const [ptr, name] of Object.entries(VISUAL_LAYOUT[version].bhvNames)) {
+    const delta = ptr < 0xaa0000 ? 0x220d20 : ptr < bigChill ? 0x2a2410 : 0x2a2450;
+    relocated[version].bhvNames[ptr - delta] = name;
+  }
+}
+
+export function readMarioPos(engine, version = engine?.get_version?.() ?? "jp") {
   const buf = engine?.memory?.buffer;
-  const layout = VISUAL_LAYOUT[version];
+  const layout = visualLayout(engine, version);
   if (!layout || !buf || buf.byteLength < layout.gMarioStates + 0xb0) return null;
   const dv = new DataView(buf);
   const m = layout.gMarioStates;
@@ -551,9 +577,9 @@ export function readMarioPos(engine, version = "jp") {
   };
 }
 
-export function readObjectSlot(engine, slot, version = "jp", marioPos = null) {
+export function readObjectSlot(engine, slot, version = engine?.get_version?.() ?? "jp", marioPos = null) {
   const buf = engine?.memory?.buffer;
-  const layout = VISUAL_LAYOUT[version];
+  const layout = visualLayout(engine, version);
   if (!layout || !buf || !Number.isInteger(slot) || slot < 0 || slot >= OBJECT_COUNT) return null;
   const base = layout.gObjectPool + slot * OBJECT_SIZE;
   if (buf.byteLength < base + OBJECT_SIZE) return null;
@@ -582,7 +608,7 @@ export function readObjectSlot(engine, slot, version = "jp", marioPos = null) {
   if (marioPos) {
     dist = Math.hypot(x - marioPos.x, y - marioPos.y, z - marioPos.z);
   }
-  const isBully = behaviorPtr === layout.bhvSmallBully || behaviorName === "bhvBigBully" || behaviorName === "bhvBigChillBully";
+  const isBully = behaviorName === "bhvSmallBully" || behaviorName === "bhvBigBully" || behaviorName === "bhvBigChillBully";
   const isPyramid = behaviorName === "bhvBitfsTiltingInvertedPyramid" || behaviorName === "bhvTiltingBowserLavaPlatform";
   let rawNorm = null;
   let unitNorm = null;
@@ -624,9 +650,9 @@ export function readObjectSlot(engine, slot, version = "jp", marioPos = null) {
   };
 }
 
-export function readActiveObjects(engine, version = "jp") {
+export function readActiveObjects(engine, version = engine?.get_version?.() ?? "jp") {
   const buf = engine?.memory?.buffer;
-  const layout = VISUAL_LAYOUT[version];
+  const layout = visualLayout(engine, version);
   if (!layout || !buf || buf.byteLength < layout.gObjectPool + OBJECT_COUNT * OBJECT_SIZE) return { mario: null, objects: [] };
   const mario = readMarioPos(engine, version);
   const dv = new DataView(buf);

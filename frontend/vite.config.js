@@ -26,6 +26,7 @@ const workerSubtleFallback = () => ({
 export default defineConfig({
   assetsInclude: ['**/*.xor'],
   worker: {
+    format: 'es',
     plugins: () => [workerSubtleFallback()],
   },
   plugins: [

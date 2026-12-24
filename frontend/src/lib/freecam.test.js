@@ -370,6 +370,38 @@ test('a same-replay reload restores Trail and the future preview at the landing 
   assert.deepEqual(pending, saved);
 });
 
+test('a replacement at frame zero restores overlays and reanchors active freecam, even in the same area', t => {
+  const { controls, player, tick, options, cameras, trails } = setup(t);
+  player.frame = 0;
+  player.state = mario(1);
+  controls.toggleFreecam();
+  controls.toggleCollision();
+  controls.toggleFlag(4);
+  controls.toggleTrail();
+  for (const x of [5632, -2000]) {
+    const draws = player.draws;
+    player.state = mario(x, 27);
+    controls.refreshStill();
+    controls.onStateLoaded();
+    controls.syncZone();
+    tick();
+    assert.equal(player.draws, draws + 1);
+    assert.deepEqual(options.at(-1), [1, 11, true]);
+    assert.equal(cameras.at(-1)[0], true);
+    assert.deepEqual(cameras.at(-1).slice(4), [x, 56, 30, 0]);
+    assert.deepEqual(trails.at(-1).points, new Float32Array([x, -20, 30, 5]));
+    assert.deepEqual(Object.keys(controls.snapshot().zoneTrails), ['27:1']);
+  }
+});
+
+test('an uninitialized Lakitu camera frames the loaded Mario position', t => {
+  const { controls, player, lakitu } = setup(t);
+  player.state = mario(5632, 27);
+  lakitu.fill(0);
+  controls.toggleFreecam();
+  assert.deepEqual(controls.snapshot().pose, [5632, 240, 590, 5632, 56, 30, 0]);
+});
+
 test('a checkpoint updates camera, Inf Draw and Trail together with a single paused redraw', t => {
   const { controls, player, trails, drawDistances, cameras, tick } = setup(t);
   player.state = mario(84);
@@ -496,7 +528,8 @@ test('checkpoint loads, playback, resize and fallback reload keep a fixed pose u
   player.frame++;
   tick();
   player.playing = false;
-  assert.equal(cameras.length, 1);
+  assert.equal(cameras.length, 5);
+  for (const camera of cameras) assert.deepEqual(camera, [true, ...before.pose]);
   controls.dispose();
   const restored = session(structuredClone(before));
   tick();
@@ -690,7 +723,8 @@ test('same-area frame steps, seeks and hidden checkpoints leave pose, keys and l
     controls.syncZone();
     assert.deepEqual(controls.snapshot(), before);
   }
-  assert.equal(cameras.length, count);
+  assert.equal(cameras.length, count + 6);
+  for (const camera of cameras.slice(count)) assert.deepEqual(camera, [true, ...before.pose]);
   assert.equal(locks.exits, 0);
   assert.equal(document.pointerLockElement, canvas);
   assert.ok(send(window, 'keydown', { code: 'KeyW' }));
