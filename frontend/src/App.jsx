@@ -920,8 +920,14 @@ function GameTile({ query }) {
     let watch;
     let player;
     let paused = false;
+    let desiredSpeed = null;
     let ready = false;
     let attachment = Promise.resolve();
+
+    function validTileSpeed(v) {
+      const s = Number(v);
+      return [0.25, 0.5, 1, 2, 4].includes(s) ? s : null;
+    }
 
     function onMessage(event) {
       if (event.source !== window.parent || event.origin !== location.origin) return;
@@ -931,7 +937,16 @@ function GameTile({ query }) {
         if (!next.has('watch') || next.has('slot') || next.get('embed') !== '1') return;
         window.history.replaceState(null, '', '?' + next);
         paused = false;
+        desiredSpeed = validTileSpeed(next.get('speed'));
         load(next);
+        return;
+      }
+      if (data?.type === 'sm64-tile-speed') {
+        const s = validTileSpeed(data.speed);
+        if (s !== null) {
+          desiredSpeed = s;
+          if (ready && player) player.setSpeed(s);
+        }
         return;
       }
       if (data?.type !== 'sm64-tile-pause' || typeof data.paused !== 'boolean') return;
@@ -1056,7 +1071,7 @@ function GameTile({ query }) {
       player.events = [];
       player.evThrough = 0;
       player.onStepError = null;
-      player.setSpeed([1, 2, 4].includes(speed) ? speed : 1);
+      player.setSpeed(desiredSpeed ?? validTileSpeed(speed) ?? 1);
 
       async function installSnapshot(snap) {
         const snapFrame =
