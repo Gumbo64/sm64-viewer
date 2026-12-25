@@ -402,7 +402,7 @@ function Main() {
     const frame = p.frame;
     const root = movieRoot();
     try {
-      if (frame === 0 && root?.originalMupenBytes) {
+      if (root?.originalMupenBytes) {
         downloadBytes(`${base}.st`, root.originalMupenBytes);
         return;
       }
@@ -769,8 +769,8 @@ function Main() {
               className="download-m64-btn secondary"
               type="button"
               disabled={exporting}
-              title={movieRoot()?.originalMupenBytes && view?.frame === 0
-                ? 'Download original Mupen .st. Use ⬇ .m64 for its matching savestate movie.'
+              title={movieRoot()?.originalMupenBytes
+                ? 'Download Mupen64-rr .st (start of movie). Use ⬇ .m64 for its matching savestate movie.'
                 : !movieRoot() && mupenAvailable
                   ? 'Download Mupen64-rr .st and matching .m64 from this frame'
                   : 'Download portable SM64PORT .st (viewer only) and matching .m64 from this frame'}
