@@ -28,7 +28,8 @@ export function buildMupenM64(buffer, { rom = 'us', startType = 2, fromFrame = 0
   header.setUint16(0x1c, startType, true);
   header.setUint32(0x20, 1, true);
   out.set(new TextEncoder().encode('SUPER MARIO 64'), 0xc4);
-  header.setUint32(0xe4, rom === 'us' ? 0x635a2bff : 0x4eaa3d0e, true);
+  // Mupen64-rr / TasCompBot store ROM header 0x10..0x13 CRC1 bytes in big-endian order.
+  header.setUint32(0xe4, rom === 'us' ? 0x635a2bff : 0x4eaa3d0e, false);
   out[0xe8] = rom === 'us' ? 0x45 : 0x4a;
   out.set(pads, HEADER + 4 * boot);
   return out;

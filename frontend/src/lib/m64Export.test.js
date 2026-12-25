@@ -22,7 +22,7 @@ test('raw pads produce a single-controller v3 movie for the selected ROM', () =>
     assert.equal(header.getUint16(0x1c, true), 2);
     assert.equal(header.getUint32(0x20, true), 1);
     assert.equal(new TextDecoder().decode(out.subarray(0xc4, 0xd2)), 'SUPER MARIO 64');
-    assert.equal(header.getUint32(0xe4, true), crc);
+    assert.equal(header.getUint32(0xe4, false), crc);
     assert.equal(header.getUint16(0xe8, true), country);
     assert.equal(m64Version(out), rom);
     assert.deepEqual(packedReplay(out.buffer).pads[0], { button: 0x8001, stick_x: -1, stick_y: 2 });
