@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-20T12:34:56Z",
+ "generated_at": "2026-12-30T07:55:06Z",
  "reference_id": "us_7310m",
  "reference": {
   "name": "TASVideos 7310M",
@@ -9,15 +9,15 @@
   "us": {
    "vi": "us_vi",
    "frames": "us_frames",
-   "console": "us_console"
+   "console": "us_vi"
   },
   "jp": {
    "vi": "jp_vi",
-   "frames": "jp_vi"
+   "frames": "jp_frames"
   }
  },
  "aliases": {
-  "jp_frames": "jp_vi",
+  "us_console": "us_vi",
   "us_wr": "us_frames",
   "jp_master": "jp_vi",
   "ref": "us_7310m"
@@ -25,13 +25,12 @@
  "runs": [
   {
    "id": "jp_vi",
-   "short": "JP Master",
-   "label": "JP 120★ Master (129,177f · 268,096 VIs)",
+   "short": "JP VI Master",
+   "label": "JP 120★ VI Master (129,177f · 268,096 VIs)",
    "rom": "jp",
-   "track": "frames+vi",
+   "track": "vi",
    "roles": [
-    "vi",
-    "frames"
+    "vi"
    ],
    "timestamp": "2026-12-13T09:43:18Z",
    "file": "obrrt2/jp120-live-2026-12-13-129176-vi268096.m64",
@@ -50,75 +49,51 @@
    "regions": []
   },
   {
-   "id": "us_vi",
-   "short": "US VI WR",
-   "label": "US 120★ VI WR (128,715f · 267,094 VIs)",
-   "rom": "us",
-   "track": "vi",
-   "roles": [
-    "vi"
-   ],
-   "timestamp": "2026-12-16T05:41:32Z",
-   "file": "obrrt2/us-120star-wr-2026-12-16-128715-vi267094.m64",
-   "file_mupen64plus": "obrrt2/us-120star-wr-2026-12-16-128715-vi267094-mupen64plus.m64",
-   "sha256": "9e5f1f04462d70d991b8ac7c70f4568651173e50ba4c662c5f52d8b20e04c585",
-   "sha256_mupen64plus": "8d4abeb56427c04430fc6e8daa959d61f5e3ff9467d6b12f7a3c389e9bb1a170",
-   "inputs": 128715,
-   "frames": 128715,
-   "star_120_frame": 127426,
-   "grand_star_frame": 128714,
-   "vis": 267094,
-   "lag_vis": 9664,
-   "cf_safe": false,
-   "vi_json": "delta/vi_us_vi.json",
-   "source": "../../sm64-viewer/frontend/public/replays/obrrt2/us-120star-wr-2026-12-16-128715-vi267094.m64",
-   "regions": []
-  },
-  {
-   "id": "us_frames",
-   "short": "US Frames WR",
-   "label": "US 120★ Frames WR (128,714f · 267,101 VIs)",
-   "rom": "us",
+   "id": "jp_frames",
+   "short": "JP Frames Master",
+   "label": "JP 120★ Frames Master (129,122f · 268,183 VIs)",
+   "rom": "jp",
    "track": "frames",
    "roles": [
     "frames"
    ],
-   "timestamp": "2026-12-16T05:41:32Z",
-   "file": "obrrt2/us-120star-wr-2026-12-16-128714-vi267101.m64",
-   "file_mupen64plus": "obrrt2/us-120star-wr-2026-12-16-128714-vi267101-mupen64plus.m64",
-   "sha256": "4882d8f067800ebaa6bafc521584249ec8af4632821aeabd851f9c8e46a8835b",
-   "sha256_mupen64plus": "0e20eabb9d66a05cb35e0731a2b372daa4717e845d6026e78d2d746b1f0833ac",
-   "inputs": 128714,
-   "frames": 128714,
-   "star_120_frame": 127425,
-   "grand_star_frame": 128713,
-   "vis": 267101,
-   "lag_vis": 9673,
+   "timestamp": "2026-12-30T07:50:04Z",
+   "file": "obrrt2/jp120-live-2026-12-30-129121-vi268183.m64",
+   "file_mupen64plus": "obrrt2/jp120-live-2026-12-30-129121-vi268183-mupen64plus.m64",
+   "sha256": "90d7c841cfa749336a8eeca30e4b2b73b89b58d65aa5dd8352758bb426f1b5d8",
+   "sha256_mupen64plus": "f51340fe17ee9f42083736b73948d912e9970e8ac925fcdd655fd4d0d70cf964",
+   "inputs": 129121,
+   "frames": 129122,
+   "star_120_frame": 127818,
+   "grand_star_frame": 129121,
+   "vis": 268183,
+   "lag_vis": 9941,
    "cf_safe": false,
-   "vi_json": "delta/vi_us_frames.json",
-   "source": "../../sm64-viewer/frontend/public/replays/obrrt2/us-120star-wr-2026-12-16-128714-vi267101.m64",
+   "vi_json": "delta/vi_jp_frames.json",
+   "source": "runs/console_120_sprint/jp_120star_console_safe_129121_vi268183.m64",
    "regions": []
   },
   {
-   "id": "us_console",
+   "id": "us_vi",
    "short": "US Console-Safe Fixed-Cam",
-   "label": "US 120★ Console-Safe Fixed-Cam (128,787f · 267,187 VIs)",
+   "label": "US 120★ Console-Safe Fixed-Cam (128,723f · 267,085 VIs)",
    "rom": "us",
-   "track": "console",
+   "track": "vi+console",
    "roles": [
+    "vi",
     "console"
    ],
-   "timestamp": "2026-12-20T12:29:07Z",
-   "file": "obrrt2/us-120star-console-safe-2026-12-20-128787-vi267187.m64",
-   "file_mupen64plus": "obrrt2/us-120star-console-safe-2026-12-20-128787-vi267187-mupen64plus.m64",
-   "sha256": "df1561eb58f8aa48bde01cce90abc68445c75abb632b47d066a29fff41be30bb",
-   "sha256_mupen64plus": "17ec1c763983b721d50e286bbda641071c3ef21f7fffef65d9904829f169a747",
-   "inputs": 128787,
-   "frames": 128787,
-   "star_120_frame": 127498,
-   "grand_star_frame": 128786,
-   "vis": 267187,
-   "lag_vis": 9613,
+   "timestamp": "2026-12-30T07:50:04Z",
+   "file": "obrrt2/us-120star-console-safe-2026-12-30-128723-vi267085.m64",
+   "file_mupen64plus": "obrrt2/us-120star-console-safe-2026-12-30-128723-vi267085-mupen64plus.m64",
+   "sha256": "52744c7ac3218ee580d3cfbfe29184ea8af9f9fd6e9726d86830b6b0245601ea",
+   "sha256_mupen64plus": "7d5f7c06dc9ea15249dc190cbebe0fa972a0eef726a03ad3b4545dc08844b656",
+   "inputs": 128723,
+   "frames": 128723,
+   "star_120_frame": 127434,
+   "grand_star_frame": 128722,
+   "vis": 267085,
+   "lag_vis": 9639,
    "cf_safe": true,
    "fixed_cam": {
     "fixed_frames": 15203,
@@ -155,24 +130,49 @@
      107,
      108
     ],
-    "identical_absolute_windows": true,
+    "identical_absolute_windows": false,
     "windows": [
      [
-      39476,
-      42241
+      39466,
+      42231
      ],
      [
-      58980,
-      63257
+      58972,
+      63249
      ],
      [
-      109075,
-      117233
+      109011,
+      117169
      ]
     ]
    },
-   "vi_json": "delta/vi_us_console.json",
-   "source": "../../sm64-viewer/frontend/public/replays/obrrt2/us-120star-console-safe-2026-12-20-128787-vi267187.m64",
+   "vi_json": "delta/vi_us_vi.json",
+   "source": "../../sm64-viewer/frontend/public/replays/obrrt2/us-120star-console-safe-2026-12-30-128723-vi267085.m64",
+   "regions": []
+  },
+  {
+   "id": "us_frames",
+   "short": "US Frames WR",
+   "label": "US 120★ Frames WR (128,714f · 267,101 VIs)",
+   "rom": "us",
+   "track": "frames",
+   "roles": [
+    "frames"
+   ],
+   "timestamp": "2026-12-16T05:41:32Z",
+   "file": "obrrt2/us-120star-wr-2026-12-16-128714-vi267101.m64",
+   "file_mupen64plus": "obrrt2/us-120star-wr-2026-12-16-128714-vi267101-mupen64plus.m64",
+   "sha256": "4882d8f067800ebaa6bafc521584249ec8af4632821aeabd851f9c8e46a8835b",
+   "sha256_mupen64plus": "0e20eabb9d66a05cb35e0731a2b372daa4717e845d6026e78d2d746b1f0833ac",
+   "inputs": 128714,
+   "frames": 128714,
+   "star_120_frame": 127425,
+   "grand_star_frame": 128713,
+   "vis": 267101,
+   "lag_vis": 9673,
+   "cf_safe": false,
+   "vi_json": "delta/vi_us_frames.json",
+   "source": "../../sm64-viewer/frontend/public/replays/obrrt2/us-120star-wr-2026-12-16-128714-vi267101.m64",
    "regions": []
   },
   {
@@ -203,14 +203,24 @@
  ],
  "pairs": [
   {
+   "id": "jp_vi-jp_frames",
+   "left": "jp_vi",
+   "right": "jp_frames",
+   "delta_json": "delta/pair_jp_vi_vs_jp_frames.json",
+   "default_star": "SSL:0x02",
+   "default_vi_visit": "V053",
+   "frames_delta": 55,
+   "vis_delta": -87
+  },
+  {
    "id": "jp_vi-us_vi",
    "left": "jp_vi",
    "right": "us_vi",
    "delta_json": "delta/pair_jp_vi_vs_us_vi.json",
    "default_star": "THI:0x40",
    "default_vi_visit": "V071",
-   "frames_delta": 462,
-   "vis_delta": 1002
+   "frames_delta": 454,
+   "vis_delta": 1011
   },
   {
    "id": "jp_vi-us_frames",
@@ -223,16 +233,6 @@
    "vis_delta": 995
   },
   {
-   "id": "jp_vi-us_console",
-   "left": "jp_vi",
-   "right": "us_console",
-   "delta_json": "delta/pair_jp_vi_vs_us_console.json",
-   "default_star": "THI:0x40",
-   "default_vi_visit": "V071",
-   "frames_delta": 390,
-   "vis_delta": 909
-  },
-  {
    "id": "jp_vi-us_7310m",
    "left": "jp_vi",
    "right": "us_7310m",
@@ -243,44 +243,54 @@
    "vis_delta": 841
   },
   {
+   "id": "jp_frames-us_vi",
+   "left": "jp_frames",
+   "right": "us_vi",
+   "delta_json": "delta/pair_jp_frames_vs_us_vi.json",
+   "default_star": "THI:0x40",
+   "default_vi_visit": "V071",
+   "frames_delta": 399,
+   "vis_delta": 1098
+  },
+  {
+   "id": "jp_frames-us_frames",
+   "left": "jp_frames",
+   "right": "us_frames",
+   "delta_json": "delta/pair_jp_frames_vs_us_frames.json",
+   "default_star": "THI:0x40",
+   "default_vi_visit": "V071",
+   "frames_delta": 408,
+   "vis_delta": 1082
+  },
+  {
+   "id": "jp_frames-us_7310m",
+   "left": "jp_frames",
+   "right": "us_7310m",
+   "delta_json": "delta/pair_jp_frames_vs_us_7310m.json",
+   "default_star": "THI:0x40",
+   "default_vi_visit": "V071",
+   "frames_delta": 314,
+   "vis_delta": 928
+  },
+  {
    "id": "us_vi-us_frames",
    "left": "us_vi",
    "right": "us_frames",
    "delta_json": "delta/pair_us_vi_vs_us_frames.json",
-   "default_star": "VCUTM:0x01",
-   "default_vi_visit": "V083",
-   "frames_delta": 1,
-   "vis_delta": -7
-  },
-  {
-   "id": "us_vi-us_console",
-   "left": "us_vi",
-   "right": "us_console",
-   "delta_json": "delta/pair_us_vi_vs_us_console.json",
-   "default_star": "HMC:0x04",
-   "default_vi_visit": "V055",
-   "frames_delta": -72,
-   "vis_delta": -93
+   "default_star": "SSL:0x10",
+   "default_vi_visit": "V050",
+   "frames_delta": 9,
+   "vis_delta": -16
   },
   {
    "id": "us_vi-us_7310m",
    "left": "us_vi",
    "right": "us_7310m",
    "delta_json": "delta/pair_us_vi_vs_us_7310m.json",
-   "default_star": "SSL:0x02",
-   "default_vi_visit": "V053",
-   "frames_delta": -93,
-   "vis_delta": -161
-  },
-  {
-   "id": "us_frames-us_console",
-   "left": "us_frames",
-   "right": "us_console",
-   "delta_json": "delta/pair_us_frames_vs_us_console.json",
-   "default_star": "HMC:0x04",
-   "default_vi_visit": "V055",
-   "frames_delta": -73,
-   "vis_delta": -86
+   "default_star": "SSL:0x10",
+   "default_vi_visit": "V050",
+   "frames_delta": -85,
+   "vis_delta": -170
   },
   {
    "id": "us_frames-us_7310m",
@@ -291,16 +301,6 @@
    "default_vi_visit": "V053",
    "frames_delta": -94,
    "vis_delta": -154
-  },
-  {
-   "id": "us_console-us_7310m",
-   "left": "us_console",
-   "right": "us_7310m",
-   "delta_json": "delta/pair_us_console_vs_us_7310m.json",
-   "default_star": "SSL:0x02",
-   "default_vi_visit": "V055",
-   "frames_delta": -21,
-   "vis_delta": -68
   }
  ]
 }
