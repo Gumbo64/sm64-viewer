@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-30T07:55:06Z",
+ "generated_at": "2027-01-01T16:33:26Z",
  "reference_id": "us_7310m",
  "reference": {
   "name": "TASVideos 7310M",
@@ -13,10 +13,11 @@
   },
   "jp": {
    "vi": "jp_vi",
-   "frames": "jp_frames"
+   "frames": "jp_vi"
   }
  },
  "aliases": {
+  "jp_frames": "jp_vi",
   "us_console": "us_vi",
   "us_wr": "us_frames",
   "jp_master": "jp_vi",
@@ -25,75 +26,51 @@
  "runs": [
   {
    "id": "jp_vi",
-   "short": "JP VI Master",
-   "label": "JP 120★ VI Master (129,177f · 268,096 VIs)",
+   "short": "JP Master",
+   "label": "JP 120★ Master (129,122f · 267,987 VIs)",
    "rom": "jp",
-   "track": "vi",
+   "track": "frames+vi",
    "roles": [
-    "vi"
-   ],
-   "timestamp": "2026-12-13T09:43:18Z",
-   "file": "obrrt2/jp120-live-2026-12-13-129176-vi268096.m64",
-   "file_mupen64plus": "obrrt2/jp120-live-2026-12-13-129176-vi268096-mupen64plus.m64",
-   "sha256": "51816a6036644295df2febd5d9d4405b6ec984ac1ae156556fbd3a988451404f",
-   "sha256_mupen64plus": "34bb6ee1e2192628810e72bf4e7ffbc7613f6880c3d26c0eeb1edd146d4e6f40",
-   "inputs": 129176,
-   "frames": 129177,
-   "star_120_frame": 127873,
-   "grand_star_frame": 129176,
-   "vis": 268096,
-   "lag_vis": 9744,
-   "cf_safe": false,
-   "vi_json": "delta/vi_jp_vi.json",
-   "source": "../../sm64-viewer/frontend/public/replays/obrrt2/jp120-live-2026-12-13-129176-vi268096.m64",
-   "regions": []
-  },
-  {
-   "id": "jp_frames",
-   "short": "JP Frames Master",
-   "label": "JP 120★ Frames Master (129,122f · 268,183 VIs)",
-   "rom": "jp",
-   "track": "frames",
-   "roles": [
+    "vi",
     "frames"
    ],
-   "timestamp": "2026-12-30T07:50:04Z",
-   "file": "obrrt2/jp120-live-2026-12-30-129121-vi268183.m64",
-   "file_mupen64plus": "obrrt2/jp120-live-2026-12-30-129121-vi268183-mupen64plus.m64",
-   "sha256": "90d7c841cfa749336a8eeca30e4b2b73b89b58d65aa5dd8352758bb426f1b5d8",
-   "sha256_mupen64plus": "f51340fe17ee9f42083736b73948d912e9970e8ac925fcdd655fd4d0d70cf964",
+   "timestamp": "2027-01-01T16:30:09Z",
+   "file": "obrrt2/jp120-live-2027-01-01-129121-vi267987.m64",
+   "file_mupen64plus": "obrrt2/jp120-live-2027-01-01-129121-vi267987-mupen64plus.m64",
+   "sha256": "d6156fab89c36abb68664420a9113fbe4edf8e1a798ac4f123f817f2fd765a31",
+   "sha256_mupen64plus": "416612a00ce704428486112d294fd9e71487b971c17d4b6198b4770ceb64f96b",
    "inputs": 129121,
    "frames": 129122,
    "star_120_frame": 127818,
    "grand_star_frame": 129121,
-   "vis": 268183,
-   "lag_vis": 9941,
+   "vis": 267987,
+   "lag_vis": 9745,
    "cf_safe": false,
-   "vi_json": "delta/vi_jp_frames.json",
-   "source": "runs/console_120_sprint/jp_120star_console_safe_129121_vi268183.m64",
+   "vi_json": "delta/vi_jp_vi.json",
+   "source": "runs/console_120_sprint/jp_120star_console_safe_129121_vi267987.m64",
    "regions": []
   },
   {
    "id": "us_vi",
    "short": "US Console-Safe Fixed-Cam",
-   "label": "US 120★ Console-Safe Fixed-Cam (128,723f · 267,085 VIs)",
+   "label": "US 120★ Console-Safe Fixed-Cam (128,723f · 267,070 VIs)",
    "rom": "us",
    "track": "vi+console",
    "roles": [
     "vi",
     "console"
    ],
-   "timestamp": "2026-12-30T07:50:04Z",
-   "file": "obrrt2/us-120star-console-safe-2026-12-30-128723-vi267085.m64",
-   "file_mupen64plus": "obrrt2/us-120star-console-safe-2026-12-30-128723-vi267085-mupen64plus.m64",
-   "sha256": "52744c7ac3218ee580d3cfbfe29184ea8af9f9fd6e9726d86830b6b0245601ea",
-   "sha256_mupen64plus": "7d5f7c06dc9ea15249dc190cbebe0fa972a0eef726a03ad3b4545dc08844b656",
+   "timestamp": "2027-01-01T16:30:09Z",
+   "file": "obrrt2/us-120star-console-safe-2027-01-01-128723-vi267070.m64",
+   "file_mupen64plus": "obrrt2/us-120star-console-safe-2027-01-01-128723-vi267070-mupen64plus.m64",
+   "sha256": "adaa8a4e6044c3c693f72ec05d95c4c13dd4db3aaeaa3c0cb802f0784408bf60",
+   "sha256_mupen64plus": "c3b372fc134fb64fb2a19e3b7b415a60f686ef67f537d48daae3920a1062a208",
    "inputs": 128723,
    "frames": 128723,
    "star_120_frame": 127434,
    "grand_star_frame": 128722,
-   "vis": 267085,
-   "lag_vis": 9639,
+   "vis": 267070,
+   "lag_vis": 9624,
    "cf_safe": true,
    "fixed_cam": {
     "fixed_frames": 15203,
@@ -147,7 +124,7 @@
     ]
    },
    "vi_json": "delta/vi_us_vi.json",
-   "source": "../../sm64-viewer/frontend/public/replays/obrrt2/us-120star-console-safe-2026-12-30-128723-vi267085.m64",
+   "source": "../../sm64-viewer/frontend/public/replays/obrrt2/us-120star-console-safe-2027-01-01-128723-vi267070.m64",
    "regions": []
   },
   {
@@ -203,24 +180,14 @@
  ],
  "pairs": [
   {
-   "id": "jp_vi-jp_frames",
-   "left": "jp_vi",
-   "right": "jp_frames",
-   "delta_json": "delta/pair_jp_vi_vs_jp_frames.json",
-   "default_star": "SSL:0x02",
-   "default_vi_visit": "V053",
-   "frames_delta": 55,
-   "vis_delta": -87
-  },
-  {
    "id": "jp_vi-us_vi",
    "left": "jp_vi",
    "right": "us_vi",
    "delta_json": "delta/pair_jp_vi_vs_us_vi.json",
    "default_star": "THI:0x40",
    "default_vi_visit": "V071",
-   "frames_delta": 454,
-   "vis_delta": 1011
+   "frames_delta": 399,
+   "vis_delta": 917
   },
   {
    "id": "jp_vi-us_frames",
@@ -229,8 +196,8 @@
    "delta_json": "delta/pair_jp_vi_vs_us_frames.json",
    "default_star": "THI:0x40",
    "default_vi_visit": "V071",
-   "frames_delta": 463,
-   "vis_delta": 995
+   "frames_delta": 408,
+   "vis_delta": 886
   },
   {
    "id": "jp_vi-us_7310m",
@@ -239,38 +206,8 @@
    "delta_json": "delta/pair_jp_vi_vs_us_7310m.json",
    "default_star": "THI:0x40",
    "default_vi_visit": "V071",
-   "frames_delta": 369,
-   "vis_delta": 841
-  },
-  {
-   "id": "jp_frames-us_vi",
-   "left": "jp_frames",
-   "right": "us_vi",
-   "delta_json": "delta/pair_jp_frames_vs_us_vi.json",
-   "default_star": "THI:0x40",
-   "default_vi_visit": "V071",
-   "frames_delta": 399,
-   "vis_delta": 1098
-  },
-  {
-   "id": "jp_frames-us_frames",
-   "left": "jp_frames",
-   "right": "us_frames",
-   "delta_json": "delta/pair_jp_frames_vs_us_frames.json",
-   "default_star": "THI:0x40",
-   "default_vi_visit": "V071",
-   "frames_delta": 408,
-   "vis_delta": 1082
-  },
-  {
-   "id": "jp_frames-us_7310m",
-   "left": "jp_frames",
-   "right": "us_7310m",
-   "delta_json": "delta/pair_jp_frames_vs_us_7310m.json",
-   "default_star": "THI:0x40",
-   "default_vi_visit": "V071",
    "frames_delta": 314,
-   "vis_delta": 928
+   "vis_delta": 732
   },
   {
    "id": "us_vi-us_frames",
@@ -280,7 +217,7 @@
    "default_star": "SSL:0x10",
    "default_vi_visit": "V050",
    "frames_delta": 9,
-   "vis_delta": -16
+   "vis_delta": -31
   },
   {
    "id": "us_vi-us_7310m",
@@ -290,7 +227,7 @@
    "default_star": "SSL:0x10",
    "default_vi_visit": "V050",
    "frames_delta": -85,
-   "vis_delta": -170
+   "vis_delta": -185
   },
   {
    "id": "us_frames-us_7310m",
